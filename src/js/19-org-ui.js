@@ -69,6 +69,7 @@ const OrgUI = {
     // 顶栏 chip 的外观由 UI.updateModeChip() 统一维护，这里不再重复操作不存在的 #modeSwitch
     if (on) {
       this.render();
+      this.renderHistory();
       // 关键：进入企业模式时必须放上引导占位，否则中间是一大片空白
       if (!$('#orgTrace') || !$('#orgTrace').children.length) this.clearTrace();
       setTimeout(() => { const g = $('#orgGoal'); if (g && !g.value) g.focus(); }, 120);
@@ -87,6 +88,7 @@ const OrgUI = {
   render() {
     this.renderTree();
     this.renderStats();
+    this.renderHistory();
   },
 
   renderTree() {
@@ -137,6 +139,19 @@ const OrgUI = {
         const kidsBox = el('div', { class: 'orgkids' });
         for (const k of kids) kidsBox.append(build(k, depth + 1));
         wrap.append(kidsBox);
+        // 竖线收口：量出最后一个子节点中心到容器底部的距离
+        requestAnimationFrame(() => {
+          try {
+            const lastItem = kidsBox.lastElementChild;
+            const lastRow = lastItem && lastItem.querySelector('.orgnode');
+            if (!lastRow) return;
+            const boxRect = kidsBox.getBoundingClientRect();
+            const rowRect = lastRow.getBoundingClientRect();
+            const centerInBox = rowRect.top - boxRect.top + rowRect.height / 2;
+            const rest = boxRect.height - centerInBox;
+            kidsBox.style.setProperty('--last-half', Math.max(0, Math.round(rest)) + 'px');
+          } catch { }
+        });
       }
       return wrap;
     };
@@ -183,13 +198,17 @@ const OrgUI = {
     const rejected = reviews.filter((e) => e.verdict !== 'pass').length;
     box.innerHTML = '';
     const item = (k, v, cls, tip) => box.append(el('span', { class: 'ostat ' + (cls || ''), title: tip || '' }, el('b', { text: String(v) }), el('span', { text: k })));
+    // 「在编」是唯一始终显示的：其余零值一律不显示，避免一排 0 占两行还没信息
     item('在编', nodes.length, '', '指挥链 + 检查者');
-    item(running > 1 ? '并行中' : '运行中', running, running ? 'hot' : '');
-    item('完成', done, done ? 'ok' : '');
+    running ? item(running > 1 ? '并行中' : '运行中', running, 'hot') : null;
+    done ? item('完成', done, 'ok') : null;
     blocked ? item('未通过', blocked, 'warn') : null;
-    item('审核通过', passed, passed ? 'ok' : '');
-    item('被打回', rejected, rejected ? 'warn' : '');
-    item('消息', OrgBus.list().length);
+    passed ? item('审核通过', passed, 'ok') : null;
+    rejected ? item('被打回', rejected, 'warn') : null;
+    const busN = OrgBus.list().length;
+    busN ? item('消息', busN) : null;
+    // 一排装得下就不换行
+    box.classList.toggle('compact', box.children.length <= 3);
   },
 
   /* ---------------- 运行轨迹 ---------------- */
@@ -259,6 +278,12 @@ const OrgUI = {
           el('div', { class: 'tevt-hd' },
             el('b', { text: isStart ? '并行分派' : '并行完成' }),
             el('span', { class: 'tevt-tag', text: '同时执行' })),
+          el('div', { class: 'tevt-tx', text: ev.text })));
+    } else if (ev.type === 'node-empty') {
+      node = el('div', { class: 'tevt tevt-warn' },
+        el('span', { class: 'tevt-ico', html: Icons.alert(13) }),
+        el('div', { class: 'tevt-body' },
+          el('div', { class: 'tevt-hd' }, el('b', { text: nodeName(ev.nodeId) }), el('span', { class: 'tevt-tag', text: '无产出' })),
           el('div', { class: 'tevt-tx', text: ev.text })));
     } else if (ev.type === 'node-rework') {
       node = el('div', { class: 'tevt tevt-warn' },
@@ -351,7 +376,7 @@ const OrgUI = {
     toast('已交给大领导，团队开始工作', 'ok', 2200);
     try {
       const res = await OrgRuntime.run(goal, { attachments: atts });
-      this.appendFinal(res);
+      this.appendFinal(res, goal, atts);
     } catch (e) {
       toast('运行失败：' + e.message, 'err', 7000);
       this.appendEvent({ type: 'node-error', text: e.message });
@@ -361,7 +386,93 @@ const OrgUI = {
     }
   },
 
-  appendFinal(res) {
+  /** 把这次运行写进会话，成为可持久化的一条记录（刷新不丢、切模式也能看） */
+  persistRun(goal, res, attachments) {
+    const s = State.current();
+    const rv = res && res.review;
+    // 只存可序列化的摘要：轨迹精简、产物只留元信息（blob 不能进 localStorage）
+    const trace = (OrgRuntime.trace || []).map((e) => ({
+      type: e.type, nodeId: e.nodeId, to: e.to, group: e.group,
+      text: String(e.text || '').slice(0, 300),
+      verdict: e.verdict, score: e.score
+    })).filter((e) => ['start','node-start','dispatch','report','review','node-rework','node-blocked','node-empty','parallel-start','parallel-end','message','finish'].includes(e.type));
+
+    s.messages.push({
+      role: 'assistant',
+      content: (res && res.text) || '',
+      ts: Date.now(),
+      step: 1,
+      tool_calls: [],
+      orgRun: {
+        goal: String(goal || '').slice(0, 500),
+        verdict: rv ? rv.verdict : null,
+        score: rv ? rv.score : null,
+        mustFix: (rv && rv.mustFix) || [],
+        attempts: (res && res.attempts) || 0,
+        artifacts: ((res && res.artifacts) || []).map((a) => ({ name: a.name, kind: a.kind, size: a.size })),
+        attachments: (attachments || []).map((a) => ({ name: a.name, chars: a.chars })),
+        trace
+      }
+    });
+    // 会话标题用目标，方便在列表里认出来
+    if (s.messages.filter((m) => m.role === 'user').length === 0 && goal) {
+      s.title = truncate(String(goal).replace(/\n/g, ' '), 22) || '团队任务';
+    }
+    s.updatedAt = Date.now();
+    State.saveSessions();
+    if (typeof UI !== 'undefined' && UI.renderSessions) UI.renderSessions();
+  },
+
+  /** 从会话里重建「历史运行」 */
+  renderHistory() {
+    const wrap = $('#orgHistory');
+    if (!wrap) return;
+    const runs = State.current().messages.filter((m) => m.orgRun);
+    wrap.innerHTML = '';
+    if (!runs.length) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    wrap.append(el('div', { class: 'oh-hd' },
+      el('span', { text: `历史运行（${runs.length}）` }),
+      el('span', { style: 'flex:1' }),
+      el('span', { class: 'oh-tip', text: '切回普通模式可在对话里查看' })));
+
+    for (const m of runs.slice().reverse().slice(0, 20)) {
+      const r = m.orgRun;
+      const pass = r.verdict === 'pass';
+      const card = el('details', { class: 'oh-card' + (pass ? ' pass' : (r.verdict ? ' no' : '')) },
+        el('summary', {},
+          el('span', { class: 'oh-goal', text: r.goal || '(无目标)' }),
+          r.verdict ? el('span', { class: 'verdict ' + (pass ? 'ok' : 'no'), text: pass ? '通过' : '未通过' }) : null,
+          r.score != null ? el('span', { class: 'score', text: r.score + ' 分' }) : null,
+          r.artifacts && r.artifacts.length ? el('span', { class: 'badge', text: r.artifacts.length + ' 文件' }) : null,
+          el('span', { class: 'oh-t', text: fmtTime(m.ts).slice(5, 16) })),
+        el('div', { class: 'oh-body' },
+          el('div', { class: 'oh-content md', html: MD.render(m.content || '（无文字交付）') }),
+          (r.artifacts && r.artifacts.length)
+            ? el('div', { class: 'oh-arts' }, r.artifacts.map((a) => el('span', { class: 'a' },
+                el('span', { class: 'artico', html: Icons.file(12) }),
+                el('span', { class: 'aname', text: a.name }))))
+            : null,
+          r.mustFix && r.mustFix.length
+            ? el('div', { class: 'oh-fix', text: '检查者意见：' + r.mustFix.join('；') })
+            : null,
+          (r.trace && r.trace.length)
+            ? el('details', { class: 'oh-trace' },
+                el('summary', { text: `执行轨迹（${r.trace.length} 条）` }),
+                el('div', { class: 'oh-trace-body' }, r.trace.map((e) =>
+                  el('div', { class: 'oh-tev' + (e.verdict === 'pass' ? ' ok' : e.verdict ? ' no' : '') },
+                    el('span', { class: 'oh-tag', text: e.type }),
+                    el('span', { text: e.text || '' })))))
+            : null));
+      wrap.append(card);
+    }
+  },
+
+  appendFinal(res, goal, attachments) {
+    // 先落盘，再渲染（这样历史区和会话里都有）
+    try { this.persistRun(goal, res, attachments); } catch (e) { console.warn('保存运行记录失败', e); }
+    this.renderHistory();
+
     const box = $('#orgTrace');
     if (!box) return;
     const rv = res && res.review;
@@ -373,6 +484,14 @@ const OrgUI = {
         el('span', { style: 'flex:1' }),
         el('button', { class: 'btn sm ghost', html: Icons.copy(13) + '<span>复制</span>', onclick: () => copyText(res.text || '') })),
       el('div', { class: 'fc-body md', html: MD.render(res.text || '') }),
+      ((res.artifacts || []).length)
+        ? el('div', { class: 'fc-arts' },
+            el('div', { class: 'fc-arts-hd', text: `产出文件 ${res.artifacts.length} 个` }),
+            ...res.artifacts.map((a) => el('div', { class: 'fc-art' },
+              el('span', { class: 'artico', html: Icons.file(13) }),
+              el('span', { class: 'fc-art-name', text: a.name }),
+              el('span', { class: 'badge', text: a.kind }))))
+        : null,
       rv && rv.mustFix && rv.mustFix.length
         ? el('div', { class: 'fc-fix', text: '检查者要求继续改进：' + rv.mustFix.join('；') })
         : null);

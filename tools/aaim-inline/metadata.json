@@ -1,0 +1,8 @@
+{
+  "uuid": "aaim-inline@tsai",
+  "name": "Aaim Inline",
+  "description": "选中即问：选中任意应用里的文字，按 Ctrl+Alt+A，答案以卡片浮在光标旁。不开新窗口、不进应用列表。后端走本机 Aaim，离线时退回 ollama。",
+  "shell-version": ["50", "50.1"],
+  "version": 1,
+  "url": "https://lugui906.github.io/aaiml/"
+}

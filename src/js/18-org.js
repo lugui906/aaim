@@ -251,16 +251,27 @@ const Inspector = {
     const who = inspectorId ? Org.get(inspectorId) : this.pick();
     if (!who) return { verdict: 'pass', score: 100, reasons: ['未配置检查者，跳过审核'], mustFix: [], skipped: true };
 
+    // 关键：指令必须在内容之前，且内容用明确分隔符包住。
+    // 否则当交付为空时，模型会把自己的指令当成被审内容（真实踩过这个坑）。
+    const body = String(output == null ? '' : output).trim();
+    const contentBlock = body
+      ? ['<<<交付内容开始>>>', truncate(body, 12000), '<<<交付内容结束>>>'].join('\n')
+      : ['<<<交付内容开始>>>', '（本次交付为空：没有任何文字说明，也没有产出文件）', '<<<交付内容结束>>>'].join('\n');
+
     const payload = [
-      '【被分派的任务】',
+      '请按前面给你的评审标准，评审下面这次交付，并只输出 JSON。',
+      '',
+      '===== 被分派的任务 =====',
       task || '(未填写)',
+      context ? '\n===== 任务背景 =====\n' + context : '',
       '',
-      context ? '【任务背景】\n' + context + '\n' : '',
-      '【待审交付内容】',
-      truncate(String(output || ''), 12000),
+      '===== 待审交付内容 =====',
+      contentBlock,
       '',
-      '请给出评审结论（只输出 JSON）。'
-    ].filter(Boolean).join('\n');
+      '===== 评审要求 =====',
+      '只评上面 <<<>>> 之间的交付内容，不要评审这段说明本身。',
+      '若交付为空或只有一句与任务无关的话，直接 reject。'
+    ].join('\n');
 
     let raw = '';
     try {
@@ -404,6 +415,9 @@ const OrgRuntime = {
       '· 你可以用 send_message 给公司里任何人（含平级、下级、上级）发消息，它不会阻塞。',
       '· 有不明白或缺少关键信息时，用 ask_user 直接问用户。',
       '· 最后必须给出可以直接交给上级的成品，不要写"建议你去查"这类空话。',
+      '· 【重要】要写代码、做表格、出文档、画图时，必须真的调用工具产出文件（make_html_app / generate_docx / generate_xlsx / render_chart 等），',
+      '  并在最终回复里说明产物叫什么、怎么用。只说不做、交空白，会被检查者直接打回。',
+      '· 回复中不要出现"请给出评审结论""只输出 JSON"这类话——那是检查者的工作，不是你该说的。',
       '',
       '【硬性要求】',
       '· 你的产出会被独立检查者审核，不合格会被打回重做。请一次性把事实、数据、交付物写清楚。',
@@ -514,6 +528,7 @@ const OrgRuntime = {
     const cfg = Org.data;
     let attempt = 0;
     let lastOutput = '';
+    let lastArtifacts = [];
     let lastReview = null;
     const history = [];   // 打回意见累积给下一次
 
@@ -532,11 +547,28 @@ const OrgRuntime = {
         throw e;
       }
       lastOutput = out.text || '';
+      lastArtifacts = out.produced || [];
 
-      // ★ 审核：检查者独立评审
+      // 交付 = 文字说明 + 产物清单（产物里的代码也一并交给检查者）
+      const artText = this.describeArtifacts(lastArtifacts);
+      const deliverable = [lastOutput, artText].filter(Boolean).join('\n\n');
+
+      // 空交付：不浪费检查者，直接回炉并告诉它"你什么都没交"
+      if (!deliverable.trim()) {
+        this.say({ type: 'node-empty', nodeId, text: `${node.name} 这一轮没有产出任何内容` });
+        if (attempt > cfg.maxRework) {
+          node.status = 'blocked'; Org.save();
+          this.say({ type: 'node-blocked', nodeId, text: `${node.name} 连续 ${attempt} 次没有产出内容，带着问题上报` });
+          break;
+        }
+        history.push({ attempt, score: 0, mustFix: ['上一轮没有任何产出：既没有文字说明，也没有调用任何工具生成文件。请直接完成任务并给出可用结果。'], reasons: ['交付为空'] });
+        continue;
+      }
+
+      // ★ 审核：检查者独立评审（审的是文字 + 产物）
       const rev = await Inspector.review({
         task,
-        output: lastOutput,
+        output: deliverable,
         context: ctx.acceptance ? '验收标准：' + ctx.acceptance : ''
       });
       lastReview = rev;
@@ -563,7 +595,7 @@ const OrgRuntime = {
     node.status = (lastReview && lastReview.verdict === 'pass') ? 'done' : (node.status === 'blocked' ? 'blocked' : 'done');
     node.lastActive = Date.now(); Org.save();
 
-    return { text: lastOutput, review: lastReview, attempts: attempt, node: node.name };
+    return { text: lastOutput, artifacts: lastArtifacts, review: lastReview, attempts: attempt, node: node.name };
   },
 
   /** 单个节点的 ReAct 循环 */
@@ -596,6 +628,7 @@ const OrgRuntime = {
 
     const maxSteps = Number(Org.data.maxStepsPerAgent) || 4;
     let text = '';
+    const produced = [];   // 本次节点产出的文件（代码/文档/图表），要一并算进交付
 
     for (let step = 0; step < maxSteps; step++) {
       if (this.abortFlag) break;
@@ -621,14 +654,25 @@ const OrgRuntime = {
         if (this.abortFlag) break;
         let outText = '';
         try {
-          outText = await this.execNodeTool(node, call, ctx);
+          const r2 = await this.execNodeTool(node, call, ctx, produced);
+          outText = r2;
         } catch (e) {
           outText = '工具执行失败：' + e.message;
         }
         messages.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: String(outText).slice(0, 12000) });
       }
     }
-    return { text };
+    return { text, produced };
+  },
+
+  /** 把产物整理成给检查者/上级看的文本（代码类直接把源码附上） */
+  describeArtifacts(list = []) {
+    if (!list.length) return '';
+    return list.map((a, i) => {
+      const head = `[产物 ${i + 1}] ${a.name}（${a.kind}，${fmtBytes(a.size)}）`;
+      if (a.source) return head + '\n```' + (a.lang || '') + '\n' + truncate(a.source, 6000) + '\n```';
+      return head + (a.note ? '\n' + a.note : '');
+    }).join('\n\n');
   },
 
   /** 校验某个 id 是不是自己的直属下级，返回节点 */
@@ -684,15 +728,17 @@ const OrgRuntime = {
       });
 
       const rv = subRes.review;
+      const artText = this.describeArtifacts(subRes.artifacts || []);
       const text = [
         `下级「${sub.name}」的交付：`,
-        subRes.text || '(空)',
+        subRes.text || (artText ? '' : '(空)'),
+        artText,
         '',
         rv ? `检查者评分：${rv.score}（${rv.verdict === 'pass' ? '通过' : '未通过'}）` : '',
         rv && rv.mustFix && rv.mustFix.length ? '待改进：' + rv.mustFix.join('；') : ''
       ].filter(Boolean).join('\n');
 
-      return { node: sub.name, text, review: rv, attempts: subRes.attempts };
+      return { node: sub.name, text, review: rv, artifacts: subRes.artifacts || [], attempts: subRes.attempts };
     } finally {
       release();
       // 清理已完成的锁，避免 Map 无限增长
@@ -701,7 +747,7 @@ const OrgRuntime = {
   },
 
   /** 节点工具的实际执行 */
-  async execNodeTool(node, call, ctx) {
+  async execNodeTool(node, call, ctx, produced) {
     const name = call.name;
     const args = call.arguments || {};
 
@@ -749,6 +795,7 @@ const OrgRuntime = {
         `以下是 ${results.length} 个并行任务的结果，请综合它们再给出答复：`,
         '',
         ...results.map((r, i) => `### ${i + 1}. ${r.node}\n${r.text || '(空)'}\n` +
+          ((r.artifacts && r.artifacts.length) ? `（产出文件 ${r.artifacts.length} 个：${r.artifacts.map((a) => a.name).join('、')}）\n` : '') +
           (r.review ? `检查者：${r.review.score} 分（${r.review.verdict === 'pass' ? '通过' : '未通过'}）` +
             (r.review.mustFix && r.review.mustFix.length ? '；待改进：' + r.review.mustFix.join('；') : '') : '未审核'))
       ].join('\n');
@@ -780,6 +827,23 @@ const OrgRuntime = {
     const out = await Tools.exec(name, args, { orgNode: node.id });
     if (out && out.display) {
       this.say({ type: 'tool', nodeId: node.id, name, display: out.display, text: `${node.name} 调用了 ${name}` });
+      // 登记产物：代码类带上源码，检查者才能真的审到"写了什么"
+      const d = out.display;
+      const push = (art, src, lang) => {
+        if (!art) return;
+        if (Array.isArray(produced)) produced.push({ name: art.name, kind: art.kind, size: art.size, source: src || '', lang: lang || '' });
+      };
+      if (d.kind === 'file' || d.kind === 'fileframe') push(d.art);
+      else if (d.kind === 'artifacts') (d.items || []).forEach((a) => push(a));
+      else if (d.kind === 'chart') push({ name: '图表 ' + (d.title || ''), kind: 'chart', size: 0 }, JSON.stringify(d.option || {}).slice(0, 2000), 'json');
+      else if (d.kind === 'mermaid') push({ name: '流程图', kind: 'mermaid', size: 0 }, d.code || '', 'text');
+      if (d.kind === 'fileframe' && d.html) {
+        // make_html_app：把生成出来的整页源码当作交付内容
+        const last = produced && produced[produced.length - 1];
+        if (last && !last.source) { last.source = d.html; last.lang = 'html'; }
+      }
+      if (d.kind === 'code') push({ name: '代码执行结果', kind: 'code', size: 0 }, (d.code || '') + '\n// 结果：\n' + (d.result || d.error || ''), 'js');
+      if (d.kind === 'frame' && d.html) push({ name: d.title || '交互演示', kind: 'html', size: d.html.length }, d.html, 'html');
     }
     return Tools.toToolText(out, 6000);
   }

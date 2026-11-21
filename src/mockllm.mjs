@@ -72,6 +72,14 @@ const srv = http.createServer(async (req, res) => {
     return text('{"verdict":"pass","score":92,"reasons":["结构清晰","数字齐全","结论明确"],"mustFix":[]}');
   }
   if (role === 'leader') {
+    if (mode === 'code') {
+      if (hasToolResult) return text('');   // ★ 故意返回空文本，模拟真实事故
+      return calls([{ id:'h1', type:'function', function:{ name:'make_html_app', arguments: JSON.stringify({
+        title:'99乘法练习', filename:'99乘法.html',
+        html:'<h3>99 乘法练习</h3><div id="q"></div><input id="a"><button id="s">提交</button><div id="r"></div>',
+        js:'function gen(){var a=1+Math.floor(Math.random()*9),b=1+Math.floor(Math.random()*9);window.cur=a*b;document.getElementById("q").textContent=a+" × "+b+" = ?"}gen();document.getElementById("s").onclick=function(){var v=document.getElementById("a").value;document.getElementById("r").textContent=(Number(v)===window.cur?"正确":"错误，答案是 "+window.cur);document.getElementById("a").value="";gen()}'
+      }) } }]);
+    }
     if (mode === 'flat_parallel') {
       if (hasToolResult) return text('已收到各下级交付，结论：A 方案最优，推荐主推。');
       return calls([{ id: 'f1', type: 'function', function: {

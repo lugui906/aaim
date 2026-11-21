@@ -1,0 +1,916 @@
+import St from 'gi://St';
+import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
+import GLib from 'gi://GLib';
+import Clutter from 'gi://Clutter';
+import Pango from 'gi://Pango';
+import Soup from 'gi://Soup';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as Util from 'resource:///org/gnome/shell/misc/util.js';
+
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+const ByteArray = {
+    toString: (bytes) => {
+        if (typeof bytes === 'string') return bytes;
+        return new TextDecoder().decode(bytes);
+    }
+};
+
+const OLLAMA_URL = 'http://localhost:11434';
+
+const CONFIG_PATH = GLib.get_home_dir() + '/.config/chindows-search.json';
+const HISTORY_PATH = GLib.get_home_dir() + '/.config/chindows-search-history.json';
+
+function loadConfig() {
+    try {
+        const file = Gio.File.new_for_path(CONFIG_PATH);
+        if (file.query_exists(null)) {
+            const [ok, contents] = file.load_contents(null);
+            if (ok) return JSON.parse(ByteArray.toString(contents));
+        }
+    } catch (e) {}
+    return { model: "qwen3:0.6b", backend: "aim", aiMode: false };
+}
+
+function saveConfig(config) {
+    try {
+        const file = Gio.File.new_for_path(CONFIG_PATH);
+        file.replace_contents(new TextEncoder().encode(JSON.stringify(config, null, 2)), null, false, 
+            Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+    } catch (e) {}
+}
+
+function loadHistory() {
+    try {
+        const file = Gio.File.new_for_path(HISTORY_PATH);
+        if (file.query_exists(null)) {
+            const [ok, contents] = file.load_contents(null);
+            if (ok) return JSON.parse(ByteArray.toString(contents));
+        }
+    } catch (e) {}
+    return [];
+}
+
+function saveHistory(history) {
+    try {
+        const file = Gio.File.new_for_path(HISTORY_PATH);
+        file.replace_contents(new TextEncoder().encode(JSON.stringify(history.slice(0, 50), null, 2)), null, false, 
+            Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+    } catch (e) {}
+}
+
+function httpRequest(method, path, body, callback, retryCount = 0) {
+    const maxRetries = 3;
+    const timeout = 1800;
+    
+    const session = new Soup.Session({ timeout: timeout });
+    const url = OLLAMA_URL + path;
+    
+    let message;
+    if (method === 'GET') {
+        message = Soup.Message.new('GET', url);
+    } else {
+        message = Soup.Message.new('POST', url);
+        if (body) {
+            message.set_request_body_from_bytes('application/json', 
+                GLib.Bytes.new(JSON.stringify(body)));
+        }
+    }
+    
+    session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, null, (session, result) => {
+        try {
+            const bytes = session.send_and_read_finish(result);
+            const status = message.get_status();
+            if (status === Soup.Status.OK) {
+                try {
+                    const data = new TextDecoder().decode(bytes.get_data());
+                    callback(null, JSON.parse(data));
+                } catch (e) {
+                    callback(e, null);
+                }
+            } else if ((status === 7 || status === 0) && retryCount < maxRetries) {
+                const delay = (retryCount + 1) * 1000;
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+                    httpRequest(method, path, body, callback, retryCount + 1);
+                    return GLib.SOURCE_REMOVE;
+                });
+            } else {
+                let errorMsg = 'HTTP ' + status;
+                if (status === Soup.Status.REQUEST_TIMEOUT) {
+                    errorMsg = '请求超时';
+                }
+                callback(new Error(errorMsg), null);
+            }
+        } catch (e) {
+            if (retryCount < maxRetries) {
+                const delay = (retryCount + 1) * 1000;
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+                    httpRequest(method, path, body, callback, retryCount + 1);
+                    return GLib.SOURCE_REMOVE;
+                });
+            } else {
+                callback(e, null);
+            }
+        }
+    });
+}
+
+export default class ChindowsSearchExtension extends Extension {
+    constructor(metadata) {
+        super(metadata);
+        this.container = null;
+        this.menuManager = null;
+        this.menu = null;
+        this.config = null;
+        this.models = [];
+        this.history = [];
+        this.isAI = false;
+        this.expanded = false;
+        this.modeBtn = null;
+        this.modelBtn = null;
+        this.entry = null;
+        this.searchIcon = null;
+        this.entryBox = null;
+        this._panelButtonPressId = null;
+    }
+
+    enable() {
+        log('Chindows Search: Enabling');
+        
+        this.config = loadConfig();
+        this.history = loadHistory();
+        this.isAI = !!this.config.aiMode;
+        
+        this.container = new St.BoxLayout({
+            style_class: 'chindows-container',
+            reactive: true,
+            track_hover: true
+        });
+        
+        this.searchIcon = new St.Icon({
+            icon_name: 'edit-find-symbolic',
+            style_class: 'chindows-icon',
+            icon_size: 24,
+            reactive: true,
+            track_hover: true
+        });
+        
+        this.searchIcon.set_size(48, 48);
+        
+        this.entryBox = new St.BoxLayout({
+            style_class: 'chindows-entry-box',
+            vertical: false
+        });
+        
+        this.modeBtn = new St.Button({
+            style_class: 'chindows-mode-btn',
+            child: new St.Icon({ icon_name: 'face-smile-symbolic', icon_size: 18 }),
+            width: 44,
+            height: 44
+        });
+        
+        this.modelBtn = new St.Button({
+            style_class: 'chindows-model-btn',
+            label: ((this.config.backend || 'aim') === 'aim' ? 'aim' : this.config.model.split(':')[0]),
+            width: 44,
+            height: 44
+        });
+        
+        this.entry = new St.Entry({
+            style_class: 'chindows-entry',
+            hint_text: '搜索...',
+            can_focus: true,
+            track_hover: true
+        });
+        
+        this.entryBox.add_child(this.modeBtn);
+        this.entryBox.add_child(this.modelBtn);
+        this.entryBox.add_child(this.entry);
+        
+        this.container.add_child(this.searchIcon);
+        this.container.add_child(this.entryBox);
+        
+        this.entryBox.hide();
+        this.expanded = false;
+        
+        this.menu = new PopupMenu.PopupMenu(this.container, 0.5, St.Side.TOP);
+        this.menu.actor.add_style_class_name('chindows-menu');
+        Main.uiGroup.add_child(this.menu.actor);
+        this.menu.actor.hide();
+        
+        this.menuManager = new PopupMenu.PopupMenuManager({ actor: this.container });
+        this.menuManager.addMenu(this.menu);
+        
+        this.searchIcon.connect('button-press-event', (actor, event) => {
+            const button = event.get_button();
+            if (button === 1) {
+                this.toggleExpand();
+            } else if (button === 3) {
+                this.showQuickMenu();
+            }
+            return Clutter.EVENT_STOP;
+        });
+        
+        this.searchIcon.connect('touch-event', (actor, event) => {
+            const type = event.type();
+            if (type === Clutter.EventType.TOUCH_BEGIN) {
+                this.toggleExpand();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        
+        this.searchIcon.connect('captured-event', (actor, event) => {
+            const type = event.type();
+            if (type === Clutter.EventType.TOUCH_BEGIN) {
+                this.toggleExpand();
+                return Clutter.EVENT_STOP;
+            }
+            if (type === Clutter.EventType.BUTTON_PRESS) {
+                const button = event.get_button();
+                if (button === 1) {
+                    this.toggleExpand();
+                    return Clutter.EVENT_STOP;
+                } else if (button === 3) {
+                    this.showQuickMenu();
+                    return Clutter.EVENT_STOP;
+                }
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        
+        this.modeBtn.connect('clicked', () => {
+            this.isAI = !this.isAI;
+            this.config.aiMode = this.isAI;
+            saveConfig(this.config);
+            this.updateModeUI();
+        });
+        
+        this.modelBtn.connect('clicked', () => {
+            const backend = (this.config && this.config.backend) || 'aim';
+            if (backend === 'aim') {
+                this.showSettings();
+            } else {
+                this.showModels();
+            }
+        });
+        
+        this.entry.clutter_text.connect('activate', () => {
+            const query = this.entry.get_text().trim();
+            if (!query) return;
+            
+            if (!this.history.includes(query)) {
+                this.history.unshift(query);
+                saveHistory(this.history);
+            }
+            
+            if (this.isAI) {
+                this.aiSearch(query);
+            } else {
+                this.normalSearch(query);
+            }
+        });
+        
+        this.entry.connect('key-press-event', (actor, event) => {
+            const symbol = event.get_key_symbol();
+            if (symbol === Clutter.KEY_Escape) {
+                this.entry.set_text('');
+                this.menu.close(true);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        
+        this._panelButtonPressId = Main.panel.connect('button-press-event', (actor, event) => {
+            if (this.menu && this.menu.isOpen) {
+                const [x, y] = event.get_coords();
+                const [ok, relX, relY] = this.menu.actor.transform_stage_point(x, y);
+                if (ok && !this.menu.actor.contains(relX, relY)) {
+                    this.menu.close(true);
+                }
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        
+        const appMenu = Main.panel.statusArea['appMenu'];
+        if (appMenu && appMenu.container) {
+            const children = Main.panel._leftBox.get_children();
+            let index = 0;
+            for (let i = 0; i < children.length; i++) {
+                if (children[i] === appMenu.container) {
+                    index = i + 1;
+                    break;
+                }
+            }
+            Main.panel._leftBox.insert_child_at_index(this.container, index);
+        } else {
+            Main.panel._leftBox.insert_child_at_index(this.container, 1);
+        }
+        
+        this.updateModeUI();
+        this.loadModels();
+        
+        log('Chindows Search: Enabled');
+    }
+
+    disable() {
+        log('Chindows Search: Disabling');
+        
+        if (this._panelButtonPressId) {
+            Main.panel.disconnect(this._panelButtonPressId);
+            this._panelButtonPressId = null;
+        }
+        
+        if (this.menu) {
+            this.menu.destroy();
+            this.menu = null;
+        }
+        
+        if (this.container) {
+            if (Main.panel && Main.panel._leftBox) {
+                try {
+                    Main.panel._leftBox.remove_child(this.container);
+                } catch (e) {}
+            }
+            this.container.destroy();
+            this.container = null;
+        }
+        
+        this.menuManager = null;
+        this.searchIcon = null;
+        this.entryBox = null;
+        this.modeBtn = null;
+        this.modelBtn = null;
+        this.entry = null;
+        this.config = null;
+        this.models = null;
+        this.history = null;
+        
+        log('Chindows Search: Disabled');
+    }
+
+    toggleExpand() {
+        this.expanded = !this.expanded;
+        if (this.expanded) {
+            this.entryBox.show();
+            this.entry.grab_key_focus();
+        } else {
+            this.entryBox.hide();
+            this.menu.close(true);
+        }
+    }
+
+    updateModeUI() {
+        if (!this.modeBtn || !this.modeBtn.child) return;
+        this.modeBtn.child.icon_name = this.isAI ? 'face-smile-symbolic' : 'system-search-symbolic';
+        this.modelBtn.visible = this.isAI;
+        this.entry.hint_text = this.isAI ? '向 AI 提问...' : '搜索文件、应用...';
+        const backend = (this.config && this.config.backend) || 'aim';
+        this.modelBtn.label = backend === 'aim' ? 'aim' : this.config.model.split(':')[0];
+    }
+
+    loadModels() {
+        httpRequest('GET', '/api/tags', null, (err, data) => {
+            if (!err && data && data.models) {
+                this.models = data.models;
+            }
+        });
+    }
+
+    showQuickMenu() {
+        this.menu.removeAll();
+        
+        this.menu.addMenuItem(new PopupMenu.PopupMenuItem('🔍 搜索', { reactive: false }));
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        if (this.history.length > 0) {
+            this.menu.addMenuItem(new PopupMenu.PopupMenuItem('最近搜索:', { reactive: false }));
+            for (let i = 0; i < Math.min(5, this.history.length); i++) {
+                const item = new PopupMenu.PopupMenuItem(this.history[i]);
+                item.connect('activate', () => {
+                    this.entry.set_text(this.history[i]);
+                    this.entry.clutter_text.emit('activate');
+                });
+                this.menu.addMenuItem(item);
+            }
+            this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        }
+        
+        const actions = [
+            { icon: '🤖', text: 'AI 模型管理', action: () => this.showModels() },
+            { icon: '⚙️', text: '设置', action: () => this.showSettings() }
+        ];
+        
+        actions.forEach(a => {
+            const item = new PopupMenu.PopupMenuItem(a.icon + ' ' + a.text);
+            item.connect('activate', a.action);
+            this.menu.addMenuItem(item);
+        });
+        
+        const [x, y] = this.container.get_transformed_position();
+        const [width, height] = this.container.get_size();
+        this.menu.actor.set_position(x, y + height + 5);
+        this.menu.open(true);
+    }
+
+    showModels() {
+        this.menu.removeAll();
+        
+        this.menu.addMenuItem(new PopupMenu.PopupMenuItem('🤖 模型管理', { reactive: false }));
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        this.menu.addMenuItem(new PopupMenu.PopupMenuItem('当前: ' + this.config.model, { reactive: false }));
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        if (this.models.length > 0) {
+            for (let i = 0; i < this.models.length; i++) {
+                const model = this.models[i];
+                const size = (model.size / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+                const isCurrent = model.name === this.config.model;
+                
+                const item = new PopupMenu.PopupMenuItem(
+                    model.name + ' (' + size + ') ' + (isCurrent ? '✓' : '')
+                );
+                item.connect('activate', () => {
+                    this.config.model = model.name;
+                    saveConfig(this.config);
+                    this.modelBtn.label = model.name.split(':')[0];
+                    this.menu.close(true);
+                });
+                this.menu.addMenuItem(item);
+            }
+        } else {
+            this.menu.addMenuItem(new PopupMenu.PopupMenuItem('(无可用模型)', { reactive: false }));
+        }
+        
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        this.menu.addMenuItem(new PopupMenu.PopupMenuItem('⬇ 下载模型', { reactive: false }));
+        
+        const downloadItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
+        const downloadEntry = new St.Entry({
+            style_class: 'chindows-download-entry',
+            hint_text: '输入模型名称后按 Enter...',
+            can_focus: true
+        });
+        downloadItem.actor.add_child(downloadEntry);
+        this.menu.addMenuItem(downloadItem);
+        
+        downloadEntry.clutter_text.connect('activate', () => {
+            const modelName = downloadEntry.get_text().trim();
+            if (modelName) {
+                this.downloadModel(modelName);
+            }
+        });
+        
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        const popular = ['llama3.2', 'qwen2.5', 'gemma2', 'mistral', 'deepseek-r1'];
+        popular.forEach(name => {
+            const item = new PopupMenu.PopupMenuItem('⬇ ' + name);
+            item.connect('activate', () => {
+                this.downloadModel(name);
+            });
+            this.menu.addMenuItem(item);
+        });
+        
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        const refreshItem = new PopupMenu.PopupMenuItem('🔄 刷新');
+        refreshItem.connect('activate', () => {
+            this.loadModels();
+            this.showModels();
+        });
+        this.menu.addMenuItem(refreshItem);
+    }
+
+    downloadModel(name) {
+        this.menu.removeAll();
+        
+        const status = new PopupMenu.PopupMenuItem('⬇ 正在下载 ' + name + '...', { reactive: false });
+        this.menu.addMenuItem(status);
+        
+        const session = new Soup.Session({ timeout: 300 });
+        const message = Soup.Message.new('POST', OLLAMA_URL + '/api/pull');
+        message.set_request_body_from_bytes('application/json',
+            GLib.Bytes.new(JSON.stringify({ name: name, stream: false })));
+
+        session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, null, (session, result) => {
+            try {
+                session.send_and_read_finish(result);
+                const msgStatus = message.get_status();
+                if (msgStatus === Soup.Status.OK) {
+                    this.loadModels();
+                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+                        if (this.menu) {
+                            this.showModels();
+                        }
+                        return GLib.SOURCE_REMOVE;
+                    });
+                } else {
+                    status.label.text = '✗ 下载失败';
+                }
+            } catch (e) {
+                status.label.text = '✗ 下载失败';
+            }
+        });
+    }
+
+    showSettings() {
+        this.menu.removeAll();
+        this.menu.addMenuItem(new PopupMenu.PopupMenuItem('⚙️ 设置', { reactive: false }));
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        const backendSwitch = new PopupMenu.PopupSwitchMenuItem(
+            'AI 后端: aim 命令 (/bin/aim)',
+            (this.config.backend || 'aim') === 'aim'
+        );
+        backendSwitch.connect('toggled', (item) => {
+            this.config.backend = item.state ? 'aim' : 'ollama';
+            saveConfig(this.config);
+            if (backendSwitch.label) {
+                backendSwitch.label.text = item.state ? 'AI 后端: aim 命令 (/bin/aim)' : 'AI 后端: Ollama';
+            }
+            this.updateModeUI();
+        });
+        this.menu.addMenuItem(backendSwitch);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        
+        const clearHistory = new PopupMenu.PopupMenuItem('🗑️ 清空搜索历史');
+        clearHistory.connect('activate', () => {
+            this.history = [];
+            saveHistory(this.history);
+            this.menu.close(true);
+        });
+        this.menu.addMenuItem(clearHistory);
+    }
+
+    aiSearch(query) {
+        if (!this.menu) return;
+        
+        const backend = (this.config && this.config.backend) || 'aim';
+        if (backend === 'ollama') {
+            this.ollamaSearch(query);
+        } else {
+            this.aimSearch(query);
+        }
+    }
+
+    aimSearch(query) {
+        const systemPrompt = this._buildSystemPrompt();
+        const fullQuery = systemPrompt + '\n\n用户问题：' + query;
+
+        this._showLoading();
+
+        this.runAimCommand(fullQuery, (ok, stdout, stderr) => {
+            if (!this.menu) return;
+
+            if (!ok || !stdout.trim()) {
+                log('Chindows Search: aim failed, falling back to Ollama. stderr=' + stderr);
+                this.ollamaSearch(query, '⚠ aim 命令执行失败，已自动切换至 Ollama');
+                return;
+            }
+
+            this.showAnswer(query, stdout.trim());
+        });
+    }
+
+    ollamaSearch(query, notice) {
+        this._showLoading();
+
+        const messages = [
+            { role: 'system', content: this._buildSystemPrompt() },
+            { role: 'user', content: query }
+        ];
+
+        httpRequest('POST', '/api/chat', {
+            model: this.config.model,
+            messages: messages,
+            stream: false,
+            think: false
+        }, (err, data) => {
+            if (!this.menu) return;
+
+            if (err) {
+                this.menu.removeAll();
+                if (notice) {
+                    const warn = new PopupMenu.PopupMenuItem(notice, { reactive: false });
+                    warn.label.style_class = 'chindows-warn-label';
+                    this.menu.addMenuItem(warn);
+                }
+                this.menu.addMenuItem(new PopupMenu.PopupMenuItem('问: ' + query, { reactive: false }));
+                this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+                let errorMsg = '错误: ' + err.message;
+                if (err.message.includes('404')) {
+                    errorMsg = '✗ 模型未找到，请确保已下载该模型';
+                } else if (err.message.includes('500')) {
+                    errorMsg = '✗ 服务器内部错误，请稍后重试';
+                } else if (err.message.includes('timeout')) {
+                    errorMsg = '✗ 请求超时，请检查 Ollama 服务是否运行';
+                }
+
+                const errorItem = new PopupMenu.PopupMenuItem(errorMsg, { reactive: false });
+                errorItem.label.style_class = 'chindows-error-label';
+                this.menu.addMenuItem(errorItem);
+
+                this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+                const retryItem = new PopupMenu.PopupMenuItem('🔄 重试');
+                retryItem.connect('activate', () => {
+                    this.aiSearch(query);
+                });
+                this.menu.addMenuItem(retryItem);
+                return;
+            }
+
+            if (!data || !data.message || !data.message.content) {
+                this.menu.removeAll();
+                if (notice) {
+                    const warn = new PopupMenu.PopupMenuItem(notice, { reactive: false });
+                    warn.label.style_class = 'chindows-warn-label';
+                    this.menu.addMenuItem(warn);
+                }
+                this.menu.addMenuItem(new PopupMenu.PopupMenuItem('问: ' + query, { reactive: false }));
+                this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+                const errorItem = new PopupMenu.PopupMenuItem('✗ 响应格式错误，请尝试其他模型', { reactive: false });
+                errorItem.label.style_class = 'chindows-error-label';
+                this.menu.addMenuItem(errorItem);
+                return;
+            }
+
+            this.showAnswer(query, String(data.message.content || ''), notice);
+        });
+    }
+
+    _showLoading() {
+        if (!this.menu) return;
+        this.menu.removeAll();
+        const loading = new PopupMenu.PopupMenuItem('AI 正在思考...', { reactive: false });
+        this.menu.addMenuItem(loading);
+        this._openMenu();
+    }
+
+    _openMenu() {
+        const [x, y] = this.container.get_transformed_position();
+        const [width, height] = this.container.get_size();
+        this.menu.actor.set_position(x, y + height + 5);
+        this.menu.open(true);
+    }
+
+    _buildSystemPrompt() {
+        return '你是 Chindows 搜索助手，需要遵循以下规则：\n' +
+            '1. 如果用户只是搜索/查找文件，那么帮他直接在文件管理器中打开，此时请直接回复一个以 [FILE] 开头的完整文件路径（例如 [FILE]/home/username/Documents/报告.pdf），系统会自动在文件管理器中打开该文件所在位置。\n' +
+            '2. 其他情况请使用命令行操作，注意使用setsid。\n' +
+            '回答尽量简洁，不要多余解释。';
+    }
+
+    _openInFileManager(path) {
+        try {
+            let file = Gio.File.new_for_path(path);
+            if (file.query_exists(null)) {
+                const info = file.query_info('standard::type', Gio.FileQueryInfoFlags.NONE, null);
+                if (!info || info.get_file_type() !== Gio.FileType.DIRECTORY) {
+                    const parent = file.get_parent();
+                    if (parent) file = parent;
+                }
+            } else {
+                file = Gio.File.new_for_path(GLib.get_home_dir());
+            }
+            Gio.AppInfo.launch_default_for_uri(file.get_uri(), null);
+        } catch (e) {
+            try {
+                Util.spawn(['xdg-open', path]);
+            } catch (e2) {}
+        }
+    }
+
+    showAnswer(query, answer, notice) {
+        this.menu.removeAll();
+
+        const question = new PopupMenu.PopupMenuItem('问: ' + query, { reactive: false });
+        question.label.style_class = 'chindows-question-label';
+        this.menu.addMenuItem(question);
+
+        if (notice) {
+            const warn = new PopupMenu.PopupMenuItem(notice, { reactive: false });
+            warn.label.style_class = 'chindows-warn-label';
+            this.menu.addMenuItem(warn);
+        }
+
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        const fileMatch = answer.match(/\[FILE\]\s*(\S+)/);
+        if (fileMatch) {
+            let path = fileMatch[1].trim().replace(/^['"`]+/, '');
+            path = path.split(/[\n。，；,;]/)[0].trim();
+            path = path.replace(/[)）;；:：]+$/, '').replace(/['"`]+$/, '');
+            this._openInFileManager(path);
+            answer = '📁 已为你打开文件管理器:\n' + path;
+        }
+
+        const wrappedAnswer = this.wrapTextByLength(answer, 25);
+
+        const ansItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
+        const label = new St.Label({
+            text: '答: ' + wrappedAnswer,
+            style_class: 'chindows-answer-label',
+            x_expand: true
+        });
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        label.clutter_text.wrap = false;
+        ansItem.actor.add_child(label);
+        this.menu.addMenuItem(ansItem);
+
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const copyItem = new PopupMenu.PopupMenuItem('📋 复制回答');
+        copyItem.connect('activate', () => {
+            const clipboard = St.Clipboard.get_default();
+            clipboard.set_text(St.ClipboardType.PRIMARY, answer);
+            clipboard.set_text(St.ClipboardType.CLIPBOARD, answer);
+            this.menu.close(true);
+        });
+        this.menu.addMenuItem(copyItem);
+    }
+
+    runAimCommand(query, callback) {
+        const cmd = ['/bin/aim', 'newrun', query];
+        let stdoutChunks = [];
+        let stderrChunks = [];
+        let stdoutDone = false;
+        let stderrDone = false;
+        let finished = false;
+        let pid = null;
+
+        const finish = (ok, stdout, stderr) => {
+            if (finished) return;
+            finished = true;
+            callback(ok, stdout, stderr);
+        };
+
+        const timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120000, () => {
+            finish(false, '', 'aim 命令执行超时');
+            try { GLib.spawn_close_pid(pid); } catch (e) {}
+            return GLib.SOURCE_REMOVE;
+        });
+
+        const checkDone = () => {
+            if (stdoutDone && stderrDone) {
+                GLib.source_remove(timeoutId);
+                const stdout = stdoutChunks.join('\n');
+                const stderr = stderrChunks.join('\n');
+                finish(stdout.trim().length > 0, stdout, stderr);
+            }
+        };
+
+        try {
+            const res = GLib.spawn_async_with_pipes(null, cmd, null, GLib.SpawnFlags.SEARCH_PATH, null);
+            pid = res[1];
+            const stdinFd = res[2], stdoutFd = res[3], stderrFd = res[4];
+            try { GLib.close(stdinFd); } catch (e) {}
+
+            const readStream = (fd, isErr, onDone) => {
+                const stream = new Gio.DataInputStream({
+                    base_stream: new GioUnix.InputStream({ fd: fd, close_fd: true })
+                });
+                const loop = () => {
+                    stream.read_line_async(GLib.PRIORITY_DEFAULT, null, (s, result) => {
+                        try {
+                            const [line, length] = s.read_line_finish(result);
+                            if (line) {
+                                const text = new TextDecoder().decode(line);
+                                if (isErr) stderrChunks.push(text);
+                                else stdoutChunks.push(text);
+                                loop();
+                            } else {
+                                try { s.close(null); } catch (e) {}
+                                onDone();
+                            }
+                        } catch (e) {
+                            try { s.close(null); } catch (e2) {}
+                            onDone();
+                        }
+                    });
+                };
+                loop();
+            };
+
+            readStream(stdoutFd, false, () => { stdoutDone = true; checkDone(); });
+            readStream(stderrFd, true, () => { stderrDone = true; checkDone(); });
+        } catch (e) {
+            GLib.source_remove(timeoutId);
+            finish(false, '', String(e));
+        }
+    }
+
+    normalSearch(query) {
+        this.menu.close(true);
+        
+        if (Main.overview.visible) {
+            Main.overview.hide();
+        }
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+            Main.overview.show();
+            if (Main.overview.searchEntry) {
+                Main.overview.searchEntry.set_text(query);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    wrapTextByLength(text, maxLength) {
+        if (!text) return '';
+        
+        let result = '';
+        let count = 0;
+        
+        for (let i = 0; i < text.length; i++) {
+            const char = text[i];
+            result += char;
+            
+            if (char === '\n') {
+                count = 0;
+            } else {
+                count++;
+                if (count >= maxLength && i < text.length - 1) {
+                    if (text[i + 1] !== '\n') {
+                        result += '\n';
+                    }
+                    count = 0;
+                }
+            }
+        }
+        
+        return result;
+    }
+
+    searchFiles(query) {
+        if (!query || query.length < 2) return;
+        
+        const homeDir = GLib.get_home_dir();
+        const escapedQuery = GLib.shell_quote(query);
+        const searchCmd = ['find', GLib.shell_quote(homeDir), '-maxdepth', '3', '-iname', `*${query}*`, '-type', 'f'];
+        
+        try {
+            let stdout = [];
+            let stderr = [];
+            let exitStatus;
+            
+            GLib.spawn_async_with_pipes(null, searchCmd, null, GLib.SpawnFlags.SEARCH_PATH, null, (pid, stdin_fd, stdout_fd, stderr_fd) => {
+                const stdoutStream = new Gio.DataInputStream({ 
+                    base_stream: new Gio.UnixInputStream({ fd: stdout_fd, close_fd: true }) 
+                });
+                const stderrStream = new Gio.DataInputStream({ 
+                    base_stream: new Gio.UnixInputStream({ fd: stderr_fd, close_fd: true }) 
+                });
+                
+                stdoutStream.read_line_async(null, (stream, result) => {
+                    try {
+                        const [line, length] = stream.read_line_finish(result);
+                        if (line) {
+                            stdout.push(new TextDecoder().decode(line));
+                            stream.read_line_async(null, arguments.callee);
+                        } else {
+                            stream.close(null);
+                            GLib.spawn_close_pid(pid);
+                            
+                            const files = stdout.filter(l => l.trim()).slice(0, 5);
+                            if (files.length > 0 && this.menu) {
+                                this.menu.addMenuItem(new PopupMenu.PopupMenuItem('📁 找到文件:', { reactive: false }));
+                                
+                                files.forEach(path => {
+                                    const fileName = path.split('/').pop();
+                                    const displayName = fileName.length > 35 ? 
+                                        '...' + fileName.substring(fileName.length - 32) : fileName;
+                                    
+                                    const item = new PopupMenu.PopupMenuItem('  ' + displayName);
+                                    item.connect('activate', () => {
+                                        const dir = path.substring(0, path.lastIndexOf('/'));
+                                        try {
+                                            Gio.AppInfo.launch_default_for_uri('file://' + dir, null);
+                                        } catch (e) {
+                                            Util.spawn(['xdg-open', 'file://' + dir]);
+                                        }
+                                        this.menu.close(true);
+                                    });
+                                    this.menu.addMenuItem(item);
+                                });
+                                
+                                this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+                            }
+                        }
+                    } catch (e) {
+                        stream.close(null);
+                        GLib.spawn_close_pid(pid);
+                    }
+                });
+                
+                stderrStream.close(null);
+            });
+        } catch (e) {
+        }
+    }
+}

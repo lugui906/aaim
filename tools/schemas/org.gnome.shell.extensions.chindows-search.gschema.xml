@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.chindows-search"
+          path="/org/gnome/shell/extensions/chindows-search/">
+    <key name="ask-selection" type="as">
+      <default><![CDATA[['<Control><Alt>a']]]></default>
+      <summary>选中即问</summary>
+      <description>读取当前选中的文字，直接向 Aaim 提问；结果显示在面板下方。</description>
+    </key>
+  </schema>
+</schemalist>

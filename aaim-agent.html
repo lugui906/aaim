@@ -224,7 +224,7 @@ img{max-width:100%}
   z-index:6;
 }
 #topbar .title{
-  flex:1 1 auto;min-width:0;font-size:14px;font-weight:500;color:var(--text-1);
+  flex:0 1 auto;min-width:0;max-width:42%;font-size:14px;font-weight:500;color:var(--text-1);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 #usageWrap{width:56px;flex:0 0 auto}
@@ -881,7 +881,7 @@ html[data-theme="dark"]{ --lg-tint-a:rgba(255,255,255,.10); --lg-tint-b:rgba(255
 html[data-theme="dark"] #topbar{
   background:linear-gradient(180deg, rgba(28,28,30,.82), rgba(18,18,20,.72));
 }
-#topbar .sp{flex:1 1 auto}
+#topbar .sp{flex:1 1 auto;min-width:8px}
 
 /* 输入框：最厚的一层玻璃 + 镜面高光 */
 #composer .box{
@@ -1038,6 +1038,10 @@ html[data-theme="dark"] .menu{background:linear-gradient(165deg,rgba(44,44,44,.9
 @media(max-width:900px){
   .menu{right:0;min-width:180px}
   #composer .box::after{height:42%}
+  /* 窄屏下箭头占地方还容易挤文字，直接去掉 */
+  .org-cta-go{display:none}
+  .org-cta{padding:11px 12px;gap:10px}
+  .org-cta-ico{width:28px;height:28px}
 }
 
 /* ---------------- 图标统一尺寸 ---------------- */
@@ -1282,7 +1286,12 @@ body.org-mode #orgComposer{display:block;flex:0 0 auto;padding:6px 24px 16px;
 .org-title{display:flex;align-items:center;gap:8px;padding:8px 8px 6px;font-size:12.5px}
 .org-title b{font-size:12.5px;font-weight:600;color:var(--text-1)}
 .org-title .btn{height:24px;padding:0 8px;font-size:11.5px}
-#orgStats{display:flex;flex-wrap:wrap;gap:5px;padding:0 8px 8px}
+#orgStats{
+  display:flex;flex-wrap:nowrap;gap:5px;padding:0 8px 8px;
+  overflow-x:auto;scrollbar-width:none;
+}
+#orgStats::-webkit-scrollbar{display:none}
+#orgStats .ostat{flex:0 0 auto}
 .ostat{
   display:inline-flex;align-items:baseline;gap:3px;
   padding:2px 7px;border-radius:6px;font-size:10.5px;color:var(--text-placeholder);
@@ -1297,7 +1306,7 @@ body.org-mode #orgComposer{display:block;flex:0 0 auto;padding:6px 24px 16px;
 .orgnode{
   display:flex;align-items:center;gap:6px;
   padding:6px 8px;border-radius:8px;font-size:12.5px;cursor:default;
-  margin-left:calc(var(--depth,0) * 10px);
+  margin-left:calc(var(--depth,0) * 12px);
   transition:background .12s;
 }
 .orgnode:hover{background:var(--glass-2)}
@@ -1309,7 +1318,8 @@ body.org-mode #orgComposer{display:block;flex:0 0 auto;padding:6px 24px 16px;
   flex:0 0 auto;min-width:15px;height:15px;border-radius:8px;padding:0 4px;
   font-size:9.5px;display:grid;place-items:center;background:var(--brand);color:#fff;
 }
-.orgnode .org-acts{display:flex;gap:1px;margin-left:auto;opacity:0;transition:opacity .12s}
+/* 默认就给一点可见度，否则新用户不知道这里能点 */
+.orgnode .org-acts{display:flex;gap:1px;margin-left:auto;opacity:.42;transition:opacity .12s}
 .orgnode:hover .org-acts{opacity:1}
 .org-mini{
   width:18px;height:18px;border-radius:5px;display:grid;place-items:center;
@@ -1329,7 +1339,27 @@ body.org-mode #orgComposer{display:block;flex:0 0 auto;padding:6px 24px 16px;
 .orgnode.st-done .org-dot{box-shadow:0 0 0 2px rgba(15,157,99,.22)}
 .orgnode.st-blocked .org-dot{background:var(--warn)!important;box-shadow:0 0 0 2px rgba(184,121,26,.22)}
 .orgnode.st-error .org-dot{background:var(--err)!important}
-.orgkids{border-left:1px dashed var(--border-subtle);margin-left:11px}
+/* 树形连接线：竖线穿过父级圆点正下方，每个子节点左侧再引一段短横线。
+   节点内边距 8px + 圆点半径 3px = 圆心偏移 11px，故 margin-left:11px；
+   padding-left:9px 让每层缩进仍是 12+9=21px，且横线正好接上竖线。 */
+.orgkids{
+  position:relative;
+  margin-left:11px;
+  padding-left:9px;
+}
+.orgkids::before{
+  content:"";position:absolute;left:0;top:0;
+  /* 只画到最后一个子节点中心，自然收口；不用遮罩（侧栏半透明会露馅） */
+  height:calc(100% - var(--last-half, 17px));
+  border-left:1px dashed var(--border-subtle);
+}
+/* 每个子节点在左侧引一条短横线接上竖线 */
+.orgkids>.orgitem>.orgnode{position:relative}
+.orgkids>.orgitem>.orgnode::before{
+  content:"";position:absolute;
+  left:-9px;top:50%;width:9px;height:1px;
+  border-top:1px dashed var(--border-subtle);
+}
 .org-addins{
   margin:8px 8px 0;height:26px;border-radius:7px;font-size:11.5px;
   color:var(--text-3);border:1px dashed var(--border-default);width:calc(100% - 16px);
@@ -1466,7 +1496,10 @@ body.org-mode #orgComposer{display:block;flex:0 0 auto;padding:6px 24px 16px;
 }
 .org-cta-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .org-cta-tx b{font-size:13.5px;color:var(--text-1);font-weight:600}
-.org-cta-tx span{font-size:11.5px;color:var(--text-placeholder);line-height:1.45}
+.org-cta-tx span{
+  font-size:11.5px;color:var(--text-placeholder);line-height:1.5;
+  text-wrap:balance;   /* 两行时均分，避免最后一行只剩一个字 */
+}
 .org-cta-go{flex:0 0 auto;color:var(--text-2);font-size:15px}
 
 /* ---- 工具卡片上的「交给团队」 ---- */
@@ -1536,6 +1569,69 @@ html[data-theme="dark"] .orgnode .org-role.lock{color:#4ade80}
 html[data-theme="dark"] .tef-node.lead{color:#f0b429;background:rgba(240,180,41,.14);border-color:rgba(240,180,41,.34)}
 html[data-theme="dark"] .tef-node.insp{color:#4ade80;background:rgba(74,222,128,.12);border-color:rgba(74,222,128,.3)}
 html[data-theme="dark"] .modechip.on{color:#9db9ff}
+
+/* 最终交付里的产物清单 */
+.fc-arts{padding:0 16px 14px;display:flex;flex-direction:column;gap:6px}
+.fc-arts-hd{font-size:11.5px;color:var(--text-3);margin-bottom:2px}
+.fc-art{
+  display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:9px;
+  background:var(--glass-2);border:1px solid var(--border-subtle);font-size:12.5px;
+}
+.fc-art .artico{color:var(--brand)}
+.fc-art-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-1)}
+
+/* ---- 企业模式：历史运行 ---- */
+#orgHistory{
+  flex:0 0 auto;max-height:42vh;overflow-y:auto;
+  padding:10px 24px 0;max-width:820px;margin:0 auto;width:100%;
+}
+.oh-hd{
+  display:flex;align-items:center;gap:8px;
+  font-size:11.5px;color:var(--text-3);padding:4px 2px 6px;
+}
+.oh-tip{color:var(--text-placeholder);font-size:11px}
+.oh-card{
+  border:1px solid var(--border-subtle);border-radius:10px;
+  background:var(--glass-recess);margin-bottom:6px;overflow:hidden;
+}
+.oh-card.pass{border-left:2px solid rgba(15,157,99,.5)}
+.oh-card.no{border-left:2px solid rgba(217,68,54,.45)}
+.oh-card>summary{
+  display:flex;align-items:center;gap:7px;padding:7px 10px;
+  font-size:12.5px;cursor:pointer;list-style:none;
+}
+.oh-card>summary::-webkit-details-marker{display:none}
+.oh-card>summary::before{content:"▸";color:var(--text-placeholder);font-size:10px;transition:.15s}
+.oh-card[open]>summary::before{transform:rotate(90deg)}
+.oh-goal{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-1)}
+.oh-card .verdict{font-size:10.5px;padding:1px 6px;border-radius:999px;font-weight:600;flex:0 0 auto}
+.oh-card .verdict.ok{color:var(--ok);background:rgba(15,157,99,.1)}
+.oh-card .verdict.no{color:var(--err);background:rgba(217,68,54,.1)}
+.oh-card .score{font-size:11px;color:var(--text-3);flex:0 0 auto}
+.oh-t{margin-left:auto;font-size:11px;color:var(--text-placeholder);flex:0 0 auto}
+.oh-body{padding:4px 12px 10px;border-top:1px solid var(--border-subtle)}
+.oh-content{font-size:13px;margin:8px 0}
+.oh-arts{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+.oh-arts .a{
+  display:inline-flex;align-items:center;gap:5px;font-size:11.5px;
+  padding:3px 8px;border-radius:6px;background:var(--glass-2);
+  border:1px solid var(--border-subtle);color:var(--text-2);
+}
+.oh-arts .artico{color:var(--brand)}
+.oh-fix{font-size:12px;color:var(--warn);margin:6px 0;line-height:1.55}
+.oh-trace{margin-top:6px}
+.oh-trace>summary{font-size:11.5px;color:var(--text-placeholder);cursor:pointer}
+.oh-trace-body{margin-top:5px;display:flex;flex-direction:column;gap:3px;max-height:200px;overflow-y:auto}
+.oh-tev{display:flex;gap:6px;font-size:11.5px;color:var(--text-2);line-height:1.5}
+.oh-tev.ok .oh-tag{color:var(--ok)}
+.oh-tev.no .oh-tag{color:var(--err)}
+.oh-tag{
+  flex:0 0 auto;font-family:var(--font-mono);font-size:10px;
+  color:var(--text-placeholder);min-width:74px;
+}
+@media(max-width:900px){
+  #orgHistory{padding:8px 12px 0;max-height:34vh}
+}
 </style>
 </head>
 <body>
@@ -1597,6 +1693,7 @@ html[data-theme="dark"] .modechip.on{color:#9db9ff}
     </div>
 
     <div id="orgMain">
+      <div id="orgHistory"></div>
       <div id="orgTrace" class="trace"></div>
     </div>
 
@@ -4650,7 +4747,7 @@ const UI = {
           el('span', { class: 'org-cta-ico', html: Icons.flow ? Icons.flow(18) : '' }),
           el('span', { class: 'org-cta-tx' },
             el('b', { text: '开启企业模式' }),
-            el('span', { text: '多个 Agent 分工协作：大领导拆解 → 小领导分派 → 执行者交付 → 检查者审核' })),
+            el('span', { text: '大领导拆解 → 小领导分派 → 执行者交付 → 检查者审核' })),
           el('span', { class: 'org-cta-go', text: '→' })),
       el('div', { class: 'pills' }, briefs.map(([t, p]) => el('button', { onclick: () => fill(p), title: p }, t))));
   },
@@ -7543,16 +7640,27 @@ const Inspector = {
     const who = inspectorId ? Org.get(inspectorId) : this.pick();
     if (!who) return { verdict: 'pass', score: 100, reasons: ['未配置检查者，跳过审核'], mustFix: [], skipped: true };
 
+    // 关键：指令必须在内容之前，且内容用明确分隔符包住。
+    // 否则当交付为空时，模型会把自己的指令当成被审内容（真实踩过这个坑）。
+    const body = String(output == null ? '' : output).trim();
+    const contentBlock = body
+      ? ['<<<交付内容开始>>>', truncate(body, 12000), '<<<交付内容结束>>>'].join('\n')
+      : ['<<<交付内容开始>>>', '（本次交付为空：没有任何文字说明，也没有产出文件）', '<<<交付内容结束>>>'].join('\n');
+
     const payload = [
-      '【被分派的任务】',
+      '请按前面给你的评审标准，评审下面这次交付，并只输出 JSON。',
+      '',
+      '===== 被分派的任务 =====',
       task || '(未填写)',
+      context ? '\n===== 任务背景 =====\n' + context : '',
       '',
-      context ? '【任务背景】\n' + context + '\n' : '',
-      '【待审交付内容】',
-      truncate(String(output || ''), 12000),
+      '===== 待审交付内容 =====',
+      contentBlock,
       '',
-      '请给出评审结论（只输出 JSON）。'
-    ].filter(Boolean).join('\n');
+      '===== 评审要求 =====',
+      '只评上面 <<<>>> 之间的交付内容，不要评审这段说明本身。',
+      '若交付为空或只有一句与任务无关的话，直接 reject。'
+    ].join('\n');
 
     let raw = '';
     try {
@@ -7696,6 +7804,9 @@ const OrgRuntime = {
       '· 你可以用 send_message 给公司里任何人（含平级、下级、上级）发消息，它不会阻塞。',
       '· 有不明白或缺少关键信息时，用 ask_user 直接问用户。',
       '· 最后必须给出可以直接交给上级的成品，不要写"建议你去查"这类空话。',
+      '· 【重要】要写代码、做表格、出文档、画图时，必须真的调用工具产出文件（make_html_app / generate_docx / generate_xlsx / render_chart 等），',
+      '  并在最终回复里说明产物叫什么、怎么用。只说不做、交空白，会被检查者直接打回。',
+      '· 回复中不要出现"请给出评审结论""只输出 JSON"这类话——那是检查者的工作，不是你该说的。',
       '',
       '【硬性要求】',
       '· 你的产出会被独立检查者审核，不合格会被打回重做。请一次性把事实、数据、交付物写清楚。',
@@ -7806,6 +7917,7 @@ const OrgRuntime = {
     const cfg = Org.data;
     let attempt = 0;
     let lastOutput = '';
+    let lastArtifacts = [];
     let lastReview = null;
     const history = [];   // 打回意见累积给下一次
 
@@ -7824,11 +7936,28 @@ const OrgRuntime = {
         throw e;
       }
       lastOutput = out.text || '';
+      lastArtifacts = out.produced || [];
 
-      // ★ 审核：检查者独立评审
+      // 交付 = 文字说明 + 产物清单（产物里的代码也一并交给检查者）
+      const artText = this.describeArtifacts(lastArtifacts);
+      const deliverable = [lastOutput, artText].filter(Boolean).join('\n\n');
+
+      // 空交付：不浪费检查者，直接回炉并告诉它"你什么都没交"
+      if (!deliverable.trim()) {
+        this.say({ type: 'node-empty', nodeId, text: `${node.name} 这一轮没有产出任何内容` });
+        if (attempt > cfg.maxRework) {
+          node.status = 'blocked'; Org.save();
+          this.say({ type: 'node-blocked', nodeId, text: `${node.name} 连续 ${attempt} 次没有产出内容，带着问题上报` });
+          break;
+        }
+        history.push({ attempt, score: 0, mustFix: ['上一轮没有任何产出：既没有文字说明，也没有调用任何工具生成文件。请直接完成任务并给出可用结果。'], reasons: ['交付为空'] });
+        continue;
+      }
+
+      // ★ 审核：检查者独立评审（审的是文字 + 产物）
       const rev = await Inspector.review({
         task,
-        output: lastOutput,
+        output: deliverable,
         context: ctx.acceptance ? '验收标准：' + ctx.acceptance : ''
       });
       lastReview = rev;
@@ -7855,7 +7984,7 @@ const OrgRuntime = {
     node.status = (lastReview && lastReview.verdict === 'pass') ? 'done' : (node.status === 'blocked' ? 'blocked' : 'done');
     node.lastActive = Date.now(); Org.save();
 
-    return { text: lastOutput, review: lastReview, attempts: attempt, node: node.name };
+    return { text: lastOutput, artifacts: lastArtifacts, review: lastReview, attempts: attempt, node: node.name };
   },
 
   /** 单个节点的 ReAct 循环 */
@@ -7888,6 +8017,7 @@ const OrgRuntime = {
 
     const maxSteps = Number(Org.data.maxStepsPerAgent) || 4;
     let text = '';
+    const produced = [];   // 本次节点产出的文件（代码/文档/图表），要一并算进交付
 
     for (let step = 0; step < maxSteps; step++) {
       if (this.abortFlag) break;
@@ -7913,14 +8043,25 @@ const OrgRuntime = {
         if (this.abortFlag) break;
         let outText = '';
         try {
-          outText = await this.execNodeTool(node, call, ctx);
+          const r2 = await this.execNodeTool(node, call, ctx, produced);
+          outText = r2;
         } catch (e) {
           outText = '工具执行失败：' + e.message;
         }
         messages.push({ role: 'tool', tool_call_id: call.id, name: call.name, content: String(outText).slice(0, 12000) });
       }
     }
-    return { text };
+    return { text, produced };
+  },
+
+  /** 把产物整理成给检查者/上级看的文本（代码类直接把源码附上） */
+  describeArtifacts(list = []) {
+    if (!list.length) return '';
+    return list.map((a, i) => {
+      const head = `[产物 ${i + 1}] ${a.name}（${a.kind}，${fmtBytes(a.size)}）`;
+      if (a.source) return head + '\n```' + (a.lang || '') + '\n' + truncate(a.source, 6000) + '\n```';
+      return head + (a.note ? '\n' + a.note : '');
+    }).join('\n\n');
   },
 
   /** 校验某个 id 是不是自己的直属下级，返回节点 */
@@ -7976,15 +8117,17 @@ const OrgRuntime = {
       });
 
       const rv = subRes.review;
+      const artText = this.describeArtifacts(subRes.artifacts || []);
       const text = [
         `下级「${sub.name}」的交付：`,
-        subRes.text || '(空)',
+        subRes.text || (artText ? '' : '(空)'),
+        artText,
         '',
         rv ? `检查者评分：${rv.score}（${rv.verdict === 'pass' ? '通过' : '未通过'}）` : '',
         rv && rv.mustFix && rv.mustFix.length ? '待改进：' + rv.mustFix.join('；') : ''
       ].filter(Boolean).join('\n');
 
-      return { node: sub.name, text, review: rv, attempts: subRes.attempts };
+      return { node: sub.name, text, review: rv, artifacts: subRes.artifacts || [], attempts: subRes.attempts };
     } finally {
       release();
       // 清理已完成的锁，避免 Map 无限增长
@@ -7993,7 +8136,7 @@ const OrgRuntime = {
   },
 
   /** 节点工具的实际执行 */
-  async execNodeTool(node, call, ctx) {
+  async execNodeTool(node, call, ctx, produced) {
     const name = call.name;
     const args = call.arguments || {};
 
@@ -8041,6 +8184,7 @@ const OrgRuntime = {
         `以下是 ${results.length} 个并行任务的结果，请综合它们再给出答复：`,
         '',
         ...results.map((r, i) => `### ${i + 1}. ${r.node}\n${r.text || '(空)'}\n` +
+          ((r.artifacts && r.artifacts.length) ? `（产出文件 ${r.artifacts.length} 个：${r.artifacts.map((a) => a.name).join('、')}）\n` : '') +
           (r.review ? `检查者：${r.review.score} 分（${r.review.verdict === 'pass' ? '通过' : '未通过'}）` +
             (r.review.mustFix && r.review.mustFix.length ? '；待改进：' + r.review.mustFix.join('；') : '') : '未审核'))
       ].join('\n');
@@ -8072,6 +8216,23 @@ const OrgRuntime = {
     const out = await Tools.exec(name, args, { orgNode: node.id });
     if (out && out.display) {
       this.say({ type: 'tool', nodeId: node.id, name, display: out.display, text: `${node.name} 调用了 ${name}` });
+      // 登记产物：代码类带上源码，检查者才能真的审到"写了什么"
+      const d = out.display;
+      const push = (art, src, lang) => {
+        if (!art) return;
+        if (Array.isArray(produced)) produced.push({ name: art.name, kind: art.kind, size: art.size, source: src || '', lang: lang || '' });
+      };
+      if (d.kind === 'file' || d.kind === 'fileframe') push(d.art);
+      else if (d.kind === 'artifacts') (d.items || []).forEach((a) => push(a));
+      else if (d.kind === 'chart') push({ name: '图表 ' + (d.title || ''), kind: 'chart', size: 0 }, JSON.stringify(d.option || {}).slice(0, 2000), 'json');
+      else if (d.kind === 'mermaid') push({ name: '流程图', kind: 'mermaid', size: 0 }, d.code || '', 'text');
+      if (d.kind === 'fileframe' && d.html) {
+        // make_html_app：把生成出来的整页源码当作交付内容
+        const last = produced && produced[produced.length - 1];
+        if (last && !last.source) { last.source = d.html; last.lang = 'html'; }
+      }
+      if (d.kind === 'code') push({ name: '代码执行结果', kind: 'code', size: 0 }, (d.code || '') + '\n// 结果：\n' + (d.result || d.error || ''), 'js');
+      if (d.kind === 'frame' && d.html) push({ name: d.title || '交互演示', kind: 'html', size: d.html.length }, d.html, 'html');
     }
     return Tools.toToolText(out, 6000);
   }
@@ -8149,6 +8310,7 @@ const OrgUI = {
     // 顶栏 chip 的外观由 UI.updateModeChip() 统一维护，这里不再重复操作不存在的 #modeSwitch
     if (on) {
       this.render();
+      this.renderHistory();
       // 关键：进入企业模式时必须放上引导占位，否则中间是一大片空白
       if (!$('#orgTrace') || !$('#orgTrace').children.length) this.clearTrace();
       setTimeout(() => { const g = $('#orgGoal'); if (g && !g.value) g.focus(); }, 120);
@@ -8167,6 +8329,7 @@ const OrgUI = {
   render() {
     this.renderTree();
     this.renderStats();
+    this.renderHistory();
   },
 
   renderTree() {
@@ -8217,6 +8380,19 @@ const OrgUI = {
         const kidsBox = el('div', { class: 'orgkids' });
         for (const k of kids) kidsBox.append(build(k, depth + 1));
         wrap.append(kidsBox);
+        // 竖线收口：量出最后一个子节点中心到容器底部的距离
+        requestAnimationFrame(() => {
+          try {
+            const lastItem = kidsBox.lastElementChild;
+            const lastRow = lastItem && lastItem.querySelector('.orgnode');
+            if (!lastRow) return;
+            const boxRect = kidsBox.getBoundingClientRect();
+            const rowRect = lastRow.getBoundingClientRect();
+            const centerInBox = rowRect.top - boxRect.top + rowRect.height / 2;
+            const rest = boxRect.height - centerInBox;
+            kidsBox.style.setProperty('--last-half', Math.max(0, Math.round(rest)) + 'px');
+          } catch { }
+        });
       }
       return wrap;
     };
@@ -8263,13 +8439,17 @@ const OrgUI = {
     const rejected = reviews.filter((e) => e.verdict !== 'pass').length;
     box.innerHTML = '';
     const item = (k, v, cls, tip) => box.append(el('span', { class: 'ostat ' + (cls || ''), title: tip || '' }, el('b', { text: String(v) }), el('span', { text: k })));
+    // 「在编」是唯一始终显示的：其余零值一律不显示，避免一排 0 占两行还没信息
     item('在编', nodes.length, '', '指挥链 + 检查者');
-    item(running > 1 ? '并行中' : '运行中', running, running ? 'hot' : '');
-    item('完成', done, done ? 'ok' : '');
+    running ? item(running > 1 ? '并行中' : '运行中', running, 'hot') : null;
+    done ? item('完成', done, 'ok') : null;
     blocked ? item('未通过', blocked, 'warn') : null;
-    item('审核通过', passed, passed ? 'ok' : '');
-    item('被打回', rejected, rejected ? 'warn' : '');
-    item('消息', OrgBus.list().length);
+    passed ? item('审核通过', passed, 'ok') : null;
+    rejected ? item('被打回', rejected, 'warn') : null;
+    const busN = OrgBus.list().length;
+    busN ? item('消息', busN) : null;
+    // 一排装得下就不换行
+    box.classList.toggle('compact', box.children.length <= 3);
   },
 
   /* ---------------- 运行轨迹 ---------------- */
@@ -8339,6 +8519,12 @@ const OrgUI = {
           el('div', { class: 'tevt-hd' },
             el('b', { text: isStart ? '并行分派' : '并行完成' }),
             el('span', { class: 'tevt-tag', text: '同时执行' })),
+          el('div', { class: 'tevt-tx', text: ev.text })));
+    } else if (ev.type === 'node-empty') {
+      node = el('div', { class: 'tevt tevt-warn' },
+        el('span', { class: 'tevt-ico', html: Icons.alert(13) }),
+        el('div', { class: 'tevt-body' },
+          el('div', { class: 'tevt-hd' }, el('b', { text: nodeName(ev.nodeId) }), el('span', { class: 'tevt-tag', text: '无产出' })),
           el('div', { class: 'tevt-tx', text: ev.text })));
     } else if (ev.type === 'node-rework') {
       node = el('div', { class: 'tevt tevt-warn' },
@@ -8431,7 +8617,7 @@ const OrgUI = {
     toast('已交给大领导，团队开始工作', 'ok', 2200);
     try {
       const res = await OrgRuntime.run(goal, { attachments: atts });
-      this.appendFinal(res);
+      this.appendFinal(res, goal, atts);
     } catch (e) {
       toast('运行失败：' + e.message, 'err', 7000);
       this.appendEvent({ type: 'node-error', text: e.message });
@@ -8441,7 +8627,93 @@ const OrgUI = {
     }
   },
 
-  appendFinal(res) {
+  /** 把这次运行写进会话，成为可持久化的一条记录（刷新不丢、切模式也能看） */
+  persistRun(goal, res, attachments) {
+    const s = State.current();
+    const rv = res && res.review;
+    // 只存可序列化的摘要：轨迹精简、产物只留元信息（blob 不能进 localStorage）
+    const trace = (OrgRuntime.trace || []).map((e) => ({
+      type: e.type, nodeId: e.nodeId, to: e.to, group: e.group,
+      text: String(e.text || '').slice(0, 300),
+      verdict: e.verdict, score: e.score
+    })).filter((e) => ['start','node-start','dispatch','report','review','node-rework','node-blocked','node-empty','parallel-start','parallel-end','message','finish'].includes(e.type));
+
+    s.messages.push({
+      role: 'assistant',
+      content: (res && res.text) || '',
+      ts: Date.now(),
+      step: 1,
+      tool_calls: [],
+      orgRun: {
+        goal: String(goal || '').slice(0, 500),
+        verdict: rv ? rv.verdict : null,
+        score: rv ? rv.score : null,
+        mustFix: (rv && rv.mustFix) || [],
+        attempts: (res && res.attempts) || 0,
+        artifacts: ((res && res.artifacts) || []).map((a) => ({ name: a.name, kind: a.kind, size: a.size })),
+        attachments: (attachments || []).map((a) => ({ name: a.name, chars: a.chars })),
+        trace
+      }
+    });
+    // 会话标题用目标，方便在列表里认出来
+    if (s.messages.filter((m) => m.role === 'user').length === 0 && goal) {
+      s.title = truncate(String(goal).replace(/\n/g, ' '), 22) || '团队任务';
+    }
+    s.updatedAt = Date.now();
+    State.saveSessions();
+    if (typeof UI !== 'undefined' && UI.renderSessions) UI.renderSessions();
+  },
+
+  /** 从会话里重建「历史运行」 */
+  renderHistory() {
+    const wrap = $('#orgHistory');
+    if (!wrap) return;
+    const runs = State.current().messages.filter((m) => m.orgRun);
+    wrap.innerHTML = '';
+    if (!runs.length) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    wrap.append(el('div', { class: 'oh-hd' },
+      el('span', { text: `历史运行（${runs.length}）` }),
+      el('span', { style: 'flex:1' }),
+      el('span', { class: 'oh-tip', text: '切回普通模式可在对话里查看' })));
+
+    for (const m of runs.slice().reverse().slice(0, 20)) {
+      const r = m.orgRun;
+      const pass = r.verdict === 'pass';
+      const card = el('details', { class: 'oh-card' + (pass ? ' pass' : (r.verdict ? ' no' : '')) },
+        el('summary', {},
+          el('span', { class: 'oh-goal', text: r.goal || '(无目标)' }),
+          r.verdict ? el('span', { class: 'verdict ' + (pass ? 'ok' : 'no'), text: pass ? '通过' : '未通过' }) : null,
+          r.score != null ? el('span', { class: 'score', text: r.score + ' 分' }) : null,
+          r.artifacts && r.artifacts.length ? el('span', { class: 'badge', text: r.artifacts.length + ' 文件' }) : null,
+          el('span', { class: 'oh-t', text: fmtTime(m.ts).slice(5, 16) })),
+        el('div', { class: 'oh-body' },
+          el('div', { class: 'oh-content md', html: MD.render(m.content || '（无文字交付）') }),
+          (r.artifacts && r.artifacts.length)
+            ? el('div', { class: 'oh-arts' }, r.artifacts.map((a) => el('span', { class: 'a' },
+                el('span', { class: 'artico', html: Icons.file(12) }),
+                el('span', { class: 'aname', text: a.name }))))
+            : null,
+          r.mustFix && r.mustFix.length
+            ? el('div', { class: 'oh-fix', text: '检查者意见：' + r.mustFix.join('；') })
+            : null,
+          (r.trace && r.trace.length)
+            ? el('details', { class: 'oh-trace' },
+                el('summary', { text: `执行轨迹（${r.trace.length} 条）` }),
+                el('div', { class: 'oh-trace-body' }, r.trace.map((e) =>
+                  el('div', { class: 'oh-tev' + (e.verdict === 'pass' ? ' ok' : e.verdict ? ' no' : '') },
+                    el('span', { class: 'oh-tag', text: e.type }),
+                    el('span', { text: e.text || '' })))))
+            : null));
+      wrap.append(card);
+    }
+  },
+
+  appendFinal(res, goal, attachments) {
+    // 先落盘，再渲染（这样历史区和会话里都有）
+    try { this.persistRun(goal, res, attachments); } catch (e) { console.warn('保存运行记录失败', e); }
+    this.renderHistory();
+
     const box = $('#orgTrace');
     if (!box) return;
     const rv = res && res.review;
@@ -8453,6 +8725,14 @@ const OrgUI = {
         el('span', { style: 'flex:1' }),
         el('button', { class: 'btn sm ghost', html: Icons.copy(13) + '<span>复制</span>', onclick: () => copyText(res.text || '') })),
       el('div', { class: 'fc-body md', html: MD.render(res.text || '') }),
+      ((res.artifacts || []).length)
+        ? el('div', { class: 'fc-arts' },
+            el('div', { class: 'fc-arts-hd', text: `产出文件 ${res.artifacts.length} 个` }),
+            ...res.artifacts.map((a) => el('div', { class: 'fc-art' },
+              el('span', { class: 'artico', html: Icons.file(13) }),
+              el('span', { class: 'fc-art-name', text: a.name }),
+              el('span', { class: 'badge', text: a.kind }))))
+        : null,
       rv && rv.mustFix && rv.mustFix.length
         ? el('div', { class: 'fc-fix', text: '检查者要求继续改进：' + rv.mustFix.join('；') })
         : null);

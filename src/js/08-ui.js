@@ -161,7 +161,7 @@ const UI = {
           el('span', { class: 'org-cta-ico', html: Icons.flow ? Icons.flow(18) : '' }),
           el('span', { class: 'org-cta-tx' },
             el('b', { text: '开启企业模式' }),
-            el('span', { text: '多个 Agent 分工协作：大领导拆解 → 小领导分派 → 执行者交付 → 检查者审核' })),
+            el('span', { text: '大领导拆解 → 小领导分派 → 执行者交付 → 检查者审核' })),
           el('span', { class: 'org-cta-go', text: '→' })),
       el('div', { class: 'pills' }, briefs.map(([t, p]) => el('button', { onclick: () => fill(p), title: p }, t))));
   },
