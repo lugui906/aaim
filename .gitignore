@@ -3,3 +3,6 @@ shots/
 .dl*/
 node_modules/
 .DS_Store
+.verify-*/
+.smoke-*/
+src/verify-*.mjs

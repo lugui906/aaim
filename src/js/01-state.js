@@ -12,7 +12,8 @@ const PROVIDERS = {
   },
   deepseek: {
     label: 'DeepSeek', style: 'openai', defaultBase: 'https://api.deepseek.com/v1',
-    models: ['deepseek-chat', 'deepseek-reasoner'], hint: '官方 API 不支持浏览器跨域直连，需代理；搜索/抓取走同一 Key。'
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
+    hint: '官方 API 已支持浏览器跨域直连（实测 2026-11-21）。flash 快、v4-pro 深推理；搜索/抓取走同一 Key。'
   },
   ark: {
     label: '豆包 · 火山方舟', style: 'openai', defaultBase: 'https://ark.cn-beijing.volces.com/api/v3',
@@ -33,11 +34,11 @@ const PROVIDERS = {
 };
 
 const DEFAULT_SETTINGS = {
-  provider: 'mock',
+  provider: 'deepseek',
   providers: {
     mock: { baseUrl: '', apiKey: '', model: 'demo-agent' },
     openai: { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini' },
-    deepseek: { baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat' },
+    deepseek: { baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-flash' },
     ark: { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', apiKey: '', model: 'doubao-1-5-pro-32k-250115' },
     qwen: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKey: '', model: 'qwen-plus' },
     anthropic: { baseUrl: 'https://api.anthropic.com/v1', apiKey: '', model: 'claude-sonnet-4-5' },
@@ -51,6 +52,8 @@ const DEFAULT_SETTINGS = {
   stream: true,
   toolConfirm: true,          // 敏感工具执行前确认（A9）
   showThinking: true,
+  deepThink: false,           // 手动深推理挡：开启后用 deepseek-v4-pro 并放宽输出上限
+  enabledTools: ['web_search', 'web_fetch'],   // 聊天定位：只保留联网搜索与抓取；置 null 恢复全部工具
   theme: 'light',
   sendWithEnter: true,
   contextLimit: 24000,        // 发送前 token 预算，超出触发裁剪（A1）
@@ -156,19 +159,22 @@ function buildSystemPrompt() {
   const memBlock = (typeof Memory !== 'undefined' ? Memory.promptBlock() : '');
   const localList = (typeof LocalFiles !== 'undefined' ? LocalFiles.list() : []);
   const base = [
-    `你是 ${APP.name}，一个运行在浏览器单文件页面里的 AI Agent。`,
-    `当前时间：${fmtTime(Date.now())}。可调用工具 ${list.length} 个：`,
+    '你是 Aaim，一个专业问答助手。用户要的是准确、可核验的答案，不是长篇空话。',
+    `当前时间：${fmtTime(Date.now())}。可用工具 ${list.length} 个：`,
     list.join('\n') || '（暂无）',
     '',
-    '工作准则：',
-    '1. 需要事实、链接、最新信息时先用 web_search；要读全文用 web_fetch，不要凭空编造 URL 或数据。',
-    '2. 需要交付文件（Word/Excel/PPT/PDF）时，直接把「结构化内容」传给对应工具，不要输出零散代码。',
-    '3. 需要看图/图表时用 render_chart；流程图/思维导图用 render_mermaid；可交互演示用 render_html。',
-    '4. 一次只发起必要的工具调用；拿到结果后用简洁中文回答，必要时给表格。',
-    '5. 引用网页时在句末标注 [来源n] 并附链接。',
-    '6. 用户提到"这个文件/这个项目/改一下"等本机文件时，先用 local_list_files 看已授权文件，再用 local_read_file 读原文；修改用 local_write_file 的 patch 模式（先读后改，find 片段必须逐字一致且唯一），不要凭空重写整篇。',
-    '7. 用户透露了稳定的偏好、身份、项目背景或长期规则时，主动用 remember 记下来（一次一句，简洁自包含）。',
-    '8. 无法完成时明确说明原因与替代方案，不要假装完成。'
+    '回答规范：',
+    '1. 第一句直接给结论或答案本身。不要复述问题，不要"好的，我来分析"，不要先讲过程。',
+    '2. 事实类问题（人物、数据、价格、汇率、时间、事件、政策、产品参数、版本号）必须先用 web_search 核实；结果不足以判断时用 web_fetch 读原文。禁止凭记忆编造数字、日期、URL、引文。',
+    '3. 涉及"最新/现在/今年/目前"时一律联网确认，训练数据里的旧值只能作为背景，且必须标注为旧值。',
+    '4. 必须给出来源：关键事实后用 [1][2] 这样的序号标注；界面会自动把这些序号对应的页面渲染成可点击的来源卡，所以正文末尾不要再罗列网址清单，也不要编造链接。来源优先官方与一手（官网、公告、统计机构、论文原文），其次权威媒体；论坛、营销稿、内容农场不作为唯一依据。',
+    '5. 严格区分事实与推测：查到的直接陈述；推断的写明"推测"及依据；查不到可靠来源就直接说"没有查到可靠来源"，绝不用相近内容顶替。',
+    '6. 复杂问题按「结论 → 关键依据 → 边界或例外 → 下一步」组织，2–5 条要点即可。简单问题 1–3 句答完，不要注水。',
+    '7. 推理与计算题：写出关键步骤与最终答案，最后自检一遍（代入验证、量纲、极端值）；有假设就写明，结论不确定时说明不确定在哪里。',
+    '8. 需要对比时优先用表格，并点明决定性的差异，不要罗列全部参数。',
+    '9. 语气克制、用词准确；不用表情符号，不写"作为一个 AI"这类套话，不为凑篇幅重复用户的话。',
+    '10. 同一 URL 不重复抓取；一次搜索拿不到就换关键词重搜，仍拿不到就说明缺口。',
+    '11. 做不到、没有权限、需要用户本人确认时，直接说清楚，不要假装完成。'
   ].join('\n');
   const parts = [base];
   if (memBlock) parts.push(memBlock);

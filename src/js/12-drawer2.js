@@ -93,15 +93,30 @@ Object.assign(Drawer, {
 
   /* ---------------- 工具 ---------------- */
   renderTools(b) {
+    const s = State.settings;
+    const allow = Array.isArray(s.enabledTools) ? s.enabledTools : null;
+    b.append(Form.sect('工具范围'));
+    b.append(Form.toggle('完整 Agent 能力（全部工具）',
+      allow ? `当前是「聊天模式」：只给模型 ${allow.join(' / ')}，其余工具不暴露也不执行`
+            : '当前模型可用全部工具（含文档生成、图表、本机文件、子 Agent）',
+      !allow, (v) => {
+        s.enabledTools = v ? null : ['web_search', 'web_fetch'];
+        this.save(); this.render();
+        toast(v ? '已放开全部工具' : '已收窄为只保留搜索与抓取', '', 2600);
+      }));
     b.append(Form.sect('已注册工具'));
     const list = Tools.list();
-    b.append(el('div', { class: 'hint', text: `共 ${list.length} 个，启用 ${Tools.active().length} 个。禁用的工具不会出现在模型的工具列表里。` }));
+    const on = new Set((Tools.active() || []).map((t) => t.name));
+    b.append(el('div', { class: 'hint', text: `共 ${list.length} 个，本次可用 ${on.size} 个。不在可用列表里的工具不会出现在模型中，也不会被执行。` }));
     for (const t of list) {
-      b.append(Form.toggle(t.name + (t.sensitive ? ' 🔐' : ''), truncate(t.desc.split('\n')[0], 46), t.enabled !== false, (v) => {
-        t.enabled = v;
-        const p = State.plugins.find((x) => x.name === t.name); if (p) p.enabled = v;
-        Store.set('plugins', State.plugins);
-      }));
+      const usable = on.has(t.name);
+      b.append(Form.toggle(t.name + (t.sensitive ? ' 受保护' : '') + (usable ? '' : '（未启用）'),
+        truncate(t.desc.split('\n')[0], 46), t.enabled !== false, (v) => {
+          t.enabled = v;
+          const p = State.plugins.find((x) => x.name === t.name); if (p) p.enabled = v;
+          Store.set('plugins', State.plugins);
+          this.render();
+        }));
     }
     b.append(Form.sect('插件式工具（L6）'));
     b.append(el('div', { class: 'hint', text: '只需声明 name / desc / params（JSON Schema）与一段 JS 代码体；运行时在沙箱里执行，可用参数 args。' }));

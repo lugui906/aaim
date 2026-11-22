@@ -126,8 +126,9 @@ const App = {
         // 思考块：独立可折叠，默认收起；流式时仍可见标题行
         const thinkInner = el('div', { class: 'inner' }, el('div', { class: 'thinking md' }));
         const thinkSumm = el('span', { class: 'stxt', text: '思考中…' });
-        const thinkBox = el('details', { class: 'steps thinkbox', style: 'display:none' },
+        const thinkBox = el('details', { class: 'steps thinkbox', open: State.settings.thinkOpen !== false, style: 'display:none' },
           el('summary', {}, thinkSumm), thinkInner);
+        thinkBox.addEventListener('toggle', () => { State.settings.thinkOpen = thinkBox.open; State.saveSettings(); });
         const thinkBody = thinkInner.querySelector('.thinking');
 
         // 工具调用块：一行摘要
@@ -146,7 +147,8 @@ const App = {
         UI.turn = {
           node, details, inner, summ, thinkBox, thinkSumm, thinkBody, viz, arts, bowl,
           stepMap: new Map(), toolCount: 0, totalMs: 0, failed: 0,
-          rawText: '', rawThink: '', lastPaint: 0, lastThinkPaint: 0, artIds: new Set()
+          rawText: '', rawThink: '', lastPaint: 0, lastThinkPaint: 0, artIds: new Set(),
+          sources: []
         };
       },
       onStepStart: () => { const t = UI.turn; if (t && !t.toolCount) t.summ.textContent = '正在思考…'; },
@@ -179,12 +181,11 @@ const App = {
         if (!m.content && m.tool_calls && m.tool_calls.length) t.bowl.style.display = 'none';
         // ★ 非流式提供商 / 演示模型一次性返回 thinking 时，onThink 不会被调用，这里兜底
         if (m.thinking && !t.rawThink) t.rawThink = m.thinking;
-        // 思考块收尾：折叠起来，标题显示字数
+        // 思考块收尾：标题只显示字数，展开与否由用户自己决定
         if (t.rawThink && State.settings.showThinking) {
           t.thinkBox.style.display = '';
           t.thinkBody.innerHTML = MD.render(truncate(t.rawThink, 4000));
           t.thinkSumm.textContent = '思考过程 · ' + t.rawThink.length + ' 字';
-          t.thinkBox.open = false;
         }
         scrollBottom();
       },
@@ -206,6 +207,20 @@ const App = {
           const rg = row.querySelector('.rg');
           rg.className = 'rg ' + (out.ok ? 'ok' : 'err');
           rg.textContent = (out.ok ? '成功' : '失败') + (out.ms ? ' · ' + fmtMs(out.ms) : '');
+        }
+        // 收集「本回合联网查过的页面」，回答末尾渲染成可点开的来源卡
+        if (out.display) {
+          const dd = out.display;
+          const addSrc = (url, title, site) => {
+            if (!url || !/^https?:\/\//i.test(url)) return;
+            const key = String(url).replace(/#.*$/, '');
+            if (t.sources.some((x) => x.url.replace(/#.*$/, '') === key)) return;
+            let dom = site || '';
+            if (!dom) { try { dom = new URL(url).hostname.replace(/^www\./, ''); } catch { } }
+            t.sources.push({ url, title: String(title || dom || url).slice(0, 160), domain: String(dom).replace(/^www\./, '') });
+          };
+          if (dd.kind === 'search' && Array.isArray(dd.results)) dd.results.forEach((r) => addSrc(r.url, r.title, r.site));
+          else if (dd.kind === 'fetch') addSrc(dd.url, dd.title || '', '');
         }
         if (out.display) {
           const d = out.display;
@@ -242,6 +257,17 @@ const App = {
       onDone: (text, ms) => {
         this.setRunning(false);
         const t = UI.turn;
+        // 来源落库：挂到本轮最后一条有内容的 assistant 消息上
+        if (t && t.sources.length) {
+          const sess = State.current();
+          for (let i = sess.messages.length - 1; i >= 0; i--) {
+            const m = sess.messages[i];
+            if (m.role === 'assistant') {
+              if (m.content) { m.sources = t.sources.slice(0, 8); State.saveSessions(); }
+              break;
+            }
+          }
+        }
         if (t) {
           if (t.toolCount > 0) { t.details.open = false; setSumm(t); }
           else if (t.details.parentNode) t.details.remove();
@@ -311,7 +337,7 @@ const App = {
     Agent.busy = run;
     $('#btnSend').style.display = run ? 'none' : '';
     $('#btnStop').style.display = run ? '' : 'none';
-    $('#prompt').placeholder = run ? '正在执行，可继续输入排队…' : '给 Agent 一个任务…';
+    $('#prompt').placeholder = run ? '正在回答，新问题会排队…' : '问点什么…（Enter 发送）';
   },
 
   /* ---------------- 导入导出 ---------------- */
@@ -407,8 +433,15 @@ const App = {
     });
     this.setThemeIcon(State.settings.theme);
     $('#btnSettings').addEventListener('click', () => Drawer.open('model'));
-    // 顶栏模式切换：单 Agent ⇄ 企业团队
-    $('#modeChip').addEventListener('click', () => this.toggleOrgMode());
+    // 深度推理开关（composer 右下）
+    const deepBtn = $('#btnDeep');
+    if (deepBtn) deepBtn.addEventListener('click', () => {
+      State.settings.deepThink = !State.settings.deepThink;
+      State.saveSettings();
+      UI.updateDeepChip();
+      toast(State.settings.deepThink ? '深度推理已开：先长思考再作答' : '深度推理已关闭', '', 2000);
+    });
+    UI.updateDeepChip();
     // 更多菜单
     const menu = $('#moreMenu');
     $('#btnMore').addEventListener('click', (e) => { e.stopPropagation(); menu.classList.toggle('open'); UI.updateMemoryBadge(); });
@@ -416,7 +449,6 @@ const App = {
     menu.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => {
       menu.classList.remove('open');
       const k = b.dataset.m;
-      if (k === 'org') OrgUI.applyMode(true);
       if (k === 'memory') Drawer.open('memory');
       if (k === 'spec') Drawer.open('spec');
       if (k === 'export') this.exportMenu();
@@ -431,10 +463,6 @@ const App = {
     // 用量条 & 状态
     UI.updateHeader();
     UI.updateMemoryBadge();
-    // 恢复上次的模式，并初始化企业面板
-    OrgUI.init();
-    if (State.org && State.org.enabled) OrgUI.applyMode(true);
-    UI.updateModeChip();
     // 规格面板等首次渲染
     Drawer.init();
     // 欢迎
@@ -457,25 +485,6 @@ const App = {
     b.title = theme === 'dark' ? '切换到浅色' : '切换到深色';
   },
 
-  /** 切换企业式多 Agent 模式 */
-  toggleOrgMode() {
-    const next = !(State.org && State.org.enabled);
-    if (next) {
-      Org.data.enabled = true;
-      Org.save();
-      // 首次进入：保证有最简可用的团队（领导 + 检查者已由 defaults 提供）
-      if (!Org.validate().ok) { try { Org.data = Org.defaults(); Org.save(); } catch { } }
-      OrgUI.applyMode(true);
-      UI.updateModeChip();
-      toast('已开启企业模式：目标交给大领导，由它拆解、派活、请检查者验收', 'ok', 4000);
-    } else {
-      Org.data.enabled = false; Org.save();
-      OrgUI.applyMode(false);
-      UI.updateModeChip();
-      toast('已切回单 Agent 模式');
-      UI.renderMessages();
-    }
-  },
 
   /* ---------------- 移动端侧栏开合 ---------------- */
   toggleNav() {

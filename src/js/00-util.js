@@ -45,14 +45,11 @@ const TOAST_MAX = 3;
 function syncToastOffset() {
   const wrap = $('#toasts');
   if (!wrap) return;
-  // 企业模式下 #composer 是隐藏的（高度 0），必须按实际可见的那个输入区算，
-  // 否则提示条会落到底部并压住输入框。
   let h = 0;
-  for (const sel of ['#orgComposer', '#composer']) {
-    const box = document.querySelector(sel);
-    if (!box) continue;
+  const box = document.querySelector('#composer');
+  if (box) {
     const r = box.getBoundingClientRect();
-    if (r.height > 0 && getComputedStyle(box).display !== 'none') { h = r.height; break; }
+    if (r.height > 0 && getComputedStyle(box).display !== 'none') h = r.height;
   }
   wrap.style.bottom = Math.round(h + 12) + 'px';
 }

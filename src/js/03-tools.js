@@ -20,7 +20,13 @@ const Tools = {
   },
   list() { return Array.from(this.reg.values()); },
   get(name) { return this.reg.get(name); },
-  active() { return this.list().filter((t) => t.enabled !== false); },
+  /** 当前真正可用的工具：受「工具白名单」限制（聊天定位只开搜索/抓取） */
+  active() {
+    const list = this.list().filter((t) => t.enabled !== false);
+    const allow = (typeof State !== 'undefined' && State.settings && Array.isArray(State.settings.enabledTools)) ? State.settings.enabledTools : null;
+    if (!allow || !allow.length) return list;
+    return list.filter((t) => allow.includes(t.name));
+  },
   schemas() {
     return this.active().map((t) => ({
       type: 'function',
@@ -33,6 +39,13 @@ const Tools = {
     const t0 = performance.now();
     if (!t) return { ok: false, summary: `未找到工具 ${name}`, error: 'unknown_tool' };
     if (t.enabled === false) return { ok: false, summary: `工具 ${name} 已被禁用`, error: 'disabled' };
+    // 白名单外的工具即便被模型点名也不执行（聊天定位只开搜索与抓取）
+    {
+      const allow = (typeof State !== 'undefined' && State.settings && Array.isArray(State.settings.enabledTools)) ? State.settings.enabledTools : null;
+      if (allow && allow.length && !allow.includes(name)) {
+        return { ok: false, summary: `工具 ${name} 不在本次启用的工具列表里`, error: 'not_enabled' };
+      }
+    }
     let out;
     try {
       out = await t.run(args || {}, ctx);
@@ -391,7 +404,7 @@ Tools.register({
     if (!query) throw new Error('query 不能为空');
     const r = await runSearch(query, { count: clamp(Number(args.count) || State.settings.search.count, 1, 20), need_content: args.need_content != null ? !!args.need_content : State.settings.search.needContent });
     const results = r.results.slice(0, 20).map((x, i) => ({
-      n: i + 1, title: x.title, url: x.url, snippet: (x.snippet || '').slice(0, 1200), date: x.date, score: x.score, authority: x.authority
+      n: i + 1, title: x.title, url: x.url, site: x.site || '', snippet: (x.snippet || '').slice(0, 1200), date: x.date, score: x.score, authority: x.authority
     }));
     return {
       ok: true,

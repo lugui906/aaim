@@ -133,6 +133,7 @@ const Drawer = {
     b.append(Form.sect('行为'));
     b.append(Form.toggle('流式输出', '逐字显示；关闭则等完整响应', s.stream, (v) => { s.stream = v; this.save(); }));
     b.append(Form.toggle('展示思考过程', '支持 reasoning_content 的模型会显示', s.showThinking, (v) => { s.showThinking = v; this.save(); }));
+    b.append(Form.toggle('深度推理（默认开）', '作答前用 deepseek-v4-pro 长时间思考，更慢但更准；也可在输入框右下角一键切换', s.deepThink, (v) => { s.deepThink = v; this.save(); UI.updateDeepChip(); }));
     b.append(Form.toggle('视觉（图片直发）', '把图片作为 vision 消息发送', s.vision, (v) => { s.vision = v; this.save(); }));
     b.append(Form.toggle('Enter 直接发送', 'Shift+Enter 换行；关闭后仅 Ctrl+Enter 发送', s.sendWithEnter, (v) => { s.sendWithEnter = v; this.save(); }));
     b.append(Form.toggle('工具调用前确认', '敏感工具（执行代码、生图）先弹窗确认', s.toolConfirm, (v) => { s.toolConfirm = v; this.save(); }));

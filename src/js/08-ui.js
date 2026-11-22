@@ -79,29 +79,6 @@ const UI = {
     toast('沙箱内脚本报错：' + truncate(String(msg), 80), 'err', 4000);
   },
 
-  /** 顶栏模式 chip：单 Agent / 企业团队 */
-  updateModeChip() {
-    const chip = $('#modeChip');
-    if (!chip) return;
-    const on = !!(State.org && State.org.enabled);
-    const txt = $('#modeChipText');
-    const n = (State.org && State.org.nodes) ? State.org.nodes.filter((x) => x.role !== 'inspector').length : 0;
-    if (txt) txt.textContent = on ? '企业团队' + (n ? ` · ${n} 人` : '') : '单 Agent';
-    chip.classList.toggle('on', on);
-    chip.title = on ? '当前：企业式多 Agent 团队（点击切回单 Agent）' : '当前：单 Agent（点击切换到企业团队模式）';
-    const oc = $('#orgCount');
-    if (oc) oc.textContent = n ? String(n) : '';
-  },
-
-  /** 组织变动时刷新徽标与面板 */
-  orgChanged() {
-    this.updateModeChip();
-    const n = (State.org && State.org.nodes) ? State.org.nodes.length : 0;
-    const a = $('#orgCount');
-    if (a) { a.textContent = n ? String(n) : ''; a.style.display = n ? '' : 'none'; }
-    if (typeof OrgUI !== 'undefined') { try { OrgUI.render(); } catch { } }
-  },
-
   updateMemoryBadge() {
     const n = (typeof Memory !== 'undefined') ? Memory.count() : 0;
     const a = $('#memCount');
@@ -140,29 +117,32 @@ const UI = {
     scrollBottom(true);
   },
 
+  /** 深度推理开关的状态：标签、标题、颜色 */
+  updateDeepChip() {
+    const b = $('#btnDeep');
+    if (!b) return;
+    const on = !!State.settings.deepThink;
+    b.classList.toggle('on', on);
+    const isDS = State.settings.provider === 'deepseek';
+    const conf = State.settings.providers[State.settings.provider] || {};
+    const model = on && isDS ? 'deepseek-v4-pro' : (conf.model || '');
+    b.title = on
+      ? `深度推理已开${model ? '：' + model : ''}（再点关闭）`
+      : '深度推理：切到 v4-pro，先长思考再作答（更慢、更准）';
+  },
+
   emptyState() {
     const briefs = [
-      ['搜一下最新动态', '搜索 2026 年 AI Agent 的主要趋势，给 3 条结论'],
-      ['改本机代码', '打开我的 config.json，把 debug 改成 false'],
-      ['出个表格', '把 A 12 套 3600、B 8 套 2400、C 5 套 1500 做成 Excel'],
-      ['画张图', '画一张 1–5 月销售额与成本的折线图']
+      ['查最新事实', '2026 年诺贝尔物理学奖颁给了谁？给出结论和出处'],
+      ['对比两款产品', 'iPhone 17 和 小米 17 的影像系统有什么差别？列 3 点关键区别'],
+      ['要个准确答案', '0.1 + 0.2 在 IEEE 754 双精度下等于 0.3 吗？为什么'],
+      ['带上出处', '现在人民币对美元中间价是多少？给出发布机构和日期'],
+      ['帮我推理', '一个袋子里红蓝球共 30 个，取 2 个至少一个红球的概率是 5/6，红球几个？']
     ];
     const fill = (p) => { const ta = $('#prompt'); ta.value = p; autoGrow(ta); ta.focus(); ta.setSelectionRange(p.length, p.length); };
-    const on = !!(State.org && State.org.enabled);
     return el('div', { class: 'empty' },
-      el('h2', { text: on ? '把目标交给团队' : '今天想做什么？' }),
-      on
-        ? null
-        : el('button', {
-            class: 'org-cta',
-            onclick: () => { $('#modeChip').click(); },
-            title: '领导拆解任务、分派给小领导与执行者，每份产出都要过独立检查者'
-          },
-          el('span', { class: 'org-cta-ico', html: Icons.flow ? Icons.flow(18) : '' }),
-          el('span', { class: 'org-cta-tx' },
-            el('b', { text: '开启企业模式' }),
-            el('span', { text: '大领导拆解 → 小领导分派 → 执行者交付 → 检查者审核' })),
-          el('span', { class: 'org-cta-go', text: '→' })),
+      el('h2', { text: '有什么可以帮你的？' }),
+      el('p', { class: 'empty-sub', text: '先给结论，再给依据；涉及事实的会先联网核实并附出来源。' }),
       el('div', { class: 'pills' }, briefs.map(([t, p]) => el('button', { onclick: () => fill(p), title: p }, t))));
   },
 
@@ -218,11 +198,14 @@ const UI = {
     const body = el('div', { class: 'body' });
     const n = Math.max(calls.length, tools.length);
 
-    // 思考过程：可折叠，默认收起
+    // 思考过程：可折叠。展开与否记住用户上一次的选择，不替用户自动收起
     if (think && State.settings.showThinking) {
-      body.append(el('details', { class: 'steps thinkbox' },
+      const open = State.settings.thinkOpen !== false;
+      const box = el('details', { class: 'steps thinkbox', open: open },
         el('summary', {}, el('span', { class: 'stxt', text: `思考过程 · ${think.length} 字` })),
-        el('div', { class: 'inner' }, el('div', { class: 'thinking md', html: MD.render(truncate(think, 4000)) }))));
+        el('div', { class: 'inner' }, el('div', { class: 'thinking md', html: MD.render(truncate(think, 4000)) })));
+      box.addEventListener('toggle', () => { State.settings.thinkOpen = box.open; State.saveSettings(); });
+      body.append(box);
     }
 
     // 工具调用：一行摘要，默认收起
@@ -239,7 +222,7 @@ const UI = {
         }
         const d = t.display;
         if (d && !this.isDirectDisplay(d)) {
-          inner.append(this.withOrgAction(this.displayNode(d, t), name, t.content, d));
+          inner.append(this.displayNode(d, t));
         }
       }
       body.append(el('details', { class: 'steps' },
@@ -258,7 +241,7 @@ const UI = {
             // 临时压制自动运行
           }
         }
-        viz.append(this.withOrgAction(this.displayNode(m.display, m), m.name || '工具', m.content, m.display));
+        viz.append(this.displayNode(m.display, m));
       }
       body.append(viz);
     }
@@ -266,12 +249,82 @@ const UI = {
     // 产物：始终可见，不用展开
     if (arts.length) body.append(this.artifactsBar(arts));
 
-    if (answer) body.append(el('div', { class: 'bubble md', html: MD.render(answer) }));
+    const srcsForAnswer = this.sourcesOf(group);
+    const shownAnswer = (answer && srcsForAnswer.length) ? this.stripSourceTail(answer) : answer;
+    if (shownAnswer) body.append(el('div', { class: 'bubble md', html: MD.render(shownAnswer) }));
+    // 来源卡：本回合真正联网查过的页面，可点开原文核对（链接统一由卡片呈现，正文只标序号）
+    const srcs = this.sourcesOf(group);
+    if (answer && srcs.length) body.append(this.sourcesCard(srcs));
     if (answer) body.append(el('div', { class: 'msg-tools' },
       el('button', { class: 'btn sm ghost', html: Icons.copy(13) + '<span>复制</span>', onclick: () => copyText(answer) }),
       el('button', { class: 'btn sm ghost', html: Icons.speaker(13) + '<span>朗读</span>', onclick: () => TTS.speak(answer) }),
       el('button', { class: 'btn sm ghost', html: Icons.retry(13) + '<span>重试</span>', onclick: () => Agent.regenerate() })));
     return el('div', { class: 'msg agent' }, body);
+  },
+
+  /**
+   * 已有来源卡时，把正文末尾模型自己列的「来源 / 参考资料 / 出处」段落剥掉——
+   * 否则同一批链接会出现两遍（提示词已要求不要贴，但模型时常照旧，这里兜底）。
+   * 只剥尾部、且该段必须含链接或 [n] 序号，避免误伤正文里的正常表述。
+   */
+  stripSourceTail(text) {
+    const src = String(text || '');
+    const lines = src.split('\n');
+    const reHead = /^\s*(?:\*\*)?\s*(来源|资料来源|参考来源|参考资料|参考文献|出处|引用来源|Sources?|References?)\s*(?:\*\*)?\s*[:：]?\s*$/i;
+    const reHeadInline = /^\s*(?:\*\*)?\s*(来源|资料来源|参考来源|参考资料|参考文献|出处|引用来源|Sources?|References?)\s*(?:\*\*)?\s*[:：]/i;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i];
+      if (reHead.test(l) || reHeadInline.test(l)) {
+        const tail = lines.slice(i).join('\n');
+        if (/https?:\/\//i.test(tail) || /\[\d+\]/.test(tail)) {
+          return lines.slice(0, i).join('\n').replace(/\s+$/, '');
+        }
+      }
+    }
+    return src;
+  },
+
+  /** 从一组消息里收集「本回合联网查过的页面」，按 URL 去重，最多 8 条 */
+  sourcesOf(group) {
+    const out = [];
+    const seen = new Set();
+    const push = (url, title, site) => {
+      if (!url || !/^https?:\/\//i.test(url)) return;
+      const key = url.replace(/#.*$/, '');
+      if (seen.has(key)) return;
+      seen.add(key);
+      let dom = site || '';
+      if (!dom) { try { dom = new URL(url).hostname.replace(/^www\./, ''); } catch { } }
+      out.push({ url, title: String(title || dom || url).trim(), domain: dom });
+    };
+    for (const m of group) {
+      // 优先用保存下来的来源（刷新后仍在）
+      if (m.sources && m.sources.length) { m.sources.forEach((x) => push(x.url, x.title, x.domain)); continue; }
+      const d = m.display;
+      if (!d) continue;
+      if (d.kind === 'search' && Array.isArray(d.results)) {
+        for (const r of d.results.slice(0, 8)) push(r.url, r.title, r.site ? String(r.site).replace(/^www\./, '') : '');
+      } else if (d.kind === 'fetch') {
+        push(d.url, d.title || '', '');
+      }
+    }
+    return out.slice(0, 8);
+  },
+
+  sourcesCard(list) {
+    const grid = el('div', { class: 'sgrid' });
+    list.forEach((x, i) => {
+      grid.append(el('a', { class: 'src', href: x.url, target: '_blank', rel: 'noopener noreferrer', title: x.url },
+        el('span', { class: 'sn', text: String(i + 1) }),
+        el('span', { class: 'sinfo' },
+          el('span', { class: 'stitle', text: x.title }),
+          el('span', { class: 'sdom', text: x.domain || x.url }))));
+    });
+    return el('div', { class: 'sources' },
+      el('div', { class: 'shd' },
+        el('span', { html: Icons.external ? Icons.external(12) : '' }),
+        el('span', { text: `来源 ${list.length} 条` })),
+      grid);
   },
 
   /** 从一组消息里收集产物（文件类 display） */
@@ -292,7 +345,7 @@ const UI = {
   },
   /** 可视输出：图表 / 流程图 / 图片 / 沙箱演示，应当直接可见（用户要看的成果，不是日志） */
   isVisualDisplay(d) {
-    return d && ['chart', 'mermaid', 'images', 'frame', 'orgtree', 'orgdeliver', 'orgreview', 'orgmsg'].includes(d.kind);
+    return d && ['chart', 'mermaid', 'images', 'frame'].includes(d.kind);
   },
   /** 既不进折叠区、也不用放进产物条的输出 */
   isDirectDisplay(d) {
@@ -570,62 +623,10 @@ const UI = {
     if (kind === 'denied') {
       return el('div', { class: 'toolcard' }, el('div', { class: 'hd', text: '⚠ 已跳过工具 ' + d.name + '（用户拒绝）' }));
     }
-    if (kind === 'orgtree') {
-      const nodes = (State.org && State.org.nodes) ? State.org.nodes : [];
-      const card = el('div', { class: 'toolcard' },
-        el('div', { class: 'hd' }, el('b', { text: '组织结构' }),
-          el('span', { class: 'badge', text: nodes.length + ' 人' }), el('span', { style: 'flex:1' }),
-          el('button', { class: 'btn sm ghost', text: '打开面板', onclick: () => OrgUI.applyMode(true) })));
-      for (const a of nodes) {
-        const d = Org.depth(a.id);
-        card.append(el('div', { class: 'memrow' },
-          el('span', { class: 'orgindent', style: `width:${d * 14}px` }),
-          el('span', { class: 'memdot', style: a.role === 'inspector' ? 'background:var(--warn)' : '' }),
-          el('span', { class: 'memtxt', text: `${a.name}（${ORG_ROLES[a.role] ? ORG_ROLES[a.role].label : a.role}）` }),
-          el('span', { class: 'badge', text: ({ idle: '待命', running: '执行中', done: '完成', blocked: '未通过', error: '出错' })[a.status] || a.status })));
-      }
-      return card;
-    }
     return el('div', { class: 'toolcard' }, el('div', { class: 'hd', text: (m && m.name) || '工具结果' }));
   },
 
   /** 把工具结果作为材料交给团队（企业模式） */
-  sendToolToOrg(name, text, display) {
-    if (typeof OrgUI === 'undefined') return;
-    // 优先用结构化展示内容（比模型看到的截断文本更完整、更好读）
-    let body = '';
-    if (display) {
-      if (display.kind === 'search' && display.results) {
-        body = `搜索「${display.query || ''}」（${display.provider || ''}）结果：\n\n` +
-          display.results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet || ''}`).join('\n\n');
-      } else if (display.kind === 'fetch') {
-        body = `抓取 ${display.url || ''}\n\n${display.text || ''}`;
-      } else if (display.kind === 'code') {
-        body = `代码：\n${display.code || ''}\n\n结果：\n${display.result || display.error || ''}`;
-      } else if (display.kind === 'kb' && display.hits) {
-        body = display.hits.map((h, i) => `[${i + 1}] ${h.docName} #${h.idx}\n${h.text}`).join('\n\n');
-      }
-    }
-    if (!body) body = String(text || '');
-    if (!body && display) body = JSON.stringify(display).slice(0, 8000);
-    OrgUI.attachText(`${name} 返回结果`, body, 'tool');
-    if (!(State.org && State.org.enabled)) $('#modeChip').click();
-    setTimeout(() => { const g = $('#orgGoal'); if (g) g.focus(); }, 200);
-    toast('已作为材料附加，写清目标后点发送即可交给团队', 'ok', 3200);
-  },
-
-  /** 给任意工具卡片挂上「交给团队」入口 */
-  withOrgAction(card, name, text, display) {
-    if (!card || !card.classList || !card.classList.contains('toolcard')) return card;
-    const hd = card.querySelector('.hd');
-    if (!hd || hd.querySelector('.org-send')) return card;
-    hd.append(el('span', { style: 'flex:1' }), el('button', {
-      class: 'org-send', title: '把这份结果作为材料交给团队',
-      html: (Icons.flow ? Icons.flow(12) : '') + '<span>交给团队</span>',
-      onclick: (e) => { e.stopPropagation(); this.sendToolToOrg(name, text, display); }
-    }));
-    return card;
-  },
 
   /** 产物按钮统一入口：点击时给视觉反馈，避免「点了没反应」 */
   async clickArtifactBtn(e, fn) {
