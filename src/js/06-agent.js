@@ -152,6 +152,11 @@ const Agent = {
           if (e.name === 'AbortError' || this.stopFlag) { this.hooks.onAborted && this.hooks.onAborted(); return; }
           throw e;
         }
+        // 深度推理模型不支持图片时，LLM 层会自动换用支持识图的模型，这里提示一次
+        if (res && res.visionFallback && !this._visionToastShown) {
+          this._visionToastShown = true;
+          if (typeof toast === 'function') toast(`「${res.visionFallback}」不支持图片输入，本轮已自动改用 ${res.model} 识别图片`, '', 4200);
+        }
         // 统计
         const inTok = res.usage.in || estMessagesTokens(ctx);
         const outTok = res.usage.out || estTokens(res.text || '');

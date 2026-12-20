@@ -21,7 +21,16 @@ const LLM = {
    *   （实测 v4-pro 的思考可达 1 万字，上限太小会思考完就没额度出答案）。
    * - 其它提供商只看用户选的模型，不擅自改。
    */
-  resolve(s) {
+  /* 本次请求里是否带图片 */
+  hasImages(messages) {
+    return (messages || []).some((m) => m && m.images && m.images.length);
+  },
+  /* 模型是否支持图片输入：DeepSeek v4-pro 实测忽略图片（服务端把图当 [Unsupported Image]） */
+  modelSupportsVision(provider, model) {
+    if (provider === 'deepseek') return !/v4-pro/i.test(String(model || ''));
+    return true;
+  },
+  resolve(s, messages) {
     const conf = s.providers[s.provider] || {};
     let model = conf.model;
     let maxTokens = Number(s.maxTokens) || 2048;
@@ -31,11 +40,18 @@ const LLM = {
       model = /v4-pro/i.test(String(model || '')) ? model : 'deepseek-v4-pro';
       maxTokens = Math.max(maxTokens, 8192);
     }
-    return { model, maxTokens, deep };
+    let visionFallback = '';
+    if (this.hasImages(messages) && s.vision && !this.modelSupportsVision(s.provider, model)) {
+      // 带图请求遇到不支持视觉的模型：自动换回支持识图的 flash，避免图片变成 [Unsupported Image]
+      visionFallback = model;
+      model = /v4-pro/i.test(String(conf.model || '')) ? 'deepseek-flash' : (conf.model || 'deepseek-flash');
+      maxTokens = Math.min(maxTokens, 4096);
+    }
+    return { model, maxTokens, deep, visionFallback };
   },
 
   /* ---- 内部消息 → 提供商格式 ---- */
-  toOpenAI(messages, tools, s) {
+  toOpenAI(messages, tools, s, pre) {
     const out = [];
     for (const m of messages) {
       if (m.role === 'system') { out.push({ role: 'system', content: m.content }); continue; }
@@ -60,7 +76,7 @@ const LLM = {
       }
       if (m.role === 'tool') { out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content) }); }
     }
-    const r = this.resolve(s);
+    const r = pre || this.resolve(s, messages);
     const body = {
       model: r.model,
       messages: out,
@@ -72,7 +88,7 @@ const LLM = {
     if (tools && tools.length) { body.tools = tools; body.tool_choice = 'auto'; }
     return body;
   },
-  toAnthropic(messages, tools, s) {
+  toAnthropic(messages, tools, s, pre) {
     const sys = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
     const out = [];
     for (const m of messages) {
@@ -108,7 +124,7 @@ const LLM = {
       if (last && last.role === m.role) last.content = last.content.concat(m.content);
       else merged.push({ role: m.role, content: m.content.slice() });
     }
-    const ra = this.resolve(s);
+    const ra = pre || this.resolve(s, messages);
     const body = { model: ra.model, max_tokens: ra.maxTokens, temperature: Number(s.temperature), messages: merged, stream: !!s.stream };
     if (sys) body.system = sys;
     if (tools && tools.length) body.tools = tools.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters }));
@@ -126,7 +142,9 @@ const LLM = {
     const base = (conf.baseUrl || p.defaultBase || '').replace(/\/+$/, '');
     if (!base) throw new Error('未配置 Base URL');
     const url = this.buildUrl(p, base);
-    const body = p.style === 'anthropic' ? this.toAnthropic(messages, tools, s) : this.toOpenAI(messages, tools, s);
+    const resolved = this.resolve(s, messages);
+    const body = p.style === 'anthropic' ? this.toAnthropic(messages, tools, s, resolved) : this.toOpenAI(messages, tools, s, resolved);
+    const tag = (o) => { if (!o) return o; o.model = resolved.model; if (resolved.visionFallback) o.visionFallback = resolved.visionFallback; return o; };
 
     let attempt = 0, lastErr;
     while (attempt < 3) {
@@ -142,7 +160,7 @@ const LLM = {
         }
         if (!s.stream) {
           const j = await res.json();
-          return p.style === 'anthropic' ? this.parseAnthropicFull(j) : this.parseOpenAIFull(j);
+          return tag(p.style === 'anthropic' ? this.parseAnthropicFull(j) : this.parseOpenAIFull(j));
         }
         const out = p.style === 'anthropic'
           ? await this.readAnthropicSSE(res, signal, onDelta, onThink)
@@ -150,7 +168,7 @@ const LLM = {
         if (!out.text && !out.toolCalls.length && !out.thinking) {
           if (attempt < 3) { lastErr = new Error('空响应，重试中'); await sleep(500 * attempt); continue; }
         }
-        return out;
+        return tag(out);
       } catch (e) {
         if (e.name === 'AbortError') throw e;
         lastErr = e;
