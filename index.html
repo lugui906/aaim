@@ -2041,10 +2041,13 @@ const State = {
     return s;
   }
 };
-(function fillPublicKey(){
+const OLD_PUBLIC_AI_KEYS = ['sk-b8fdd368a8744925a5e9be1f28554fef'];
+(function syncPublicKey(){
   try{
     const p = State.settings && State.settings.providers;
-    if (p && p.deepseek && !String(p.deepseek.apiKey||'').trim()) p.deepseek.apiKey = PUBLIC_AI_KEY;
+    if (!p || !p.deepseek) return;
+    const cur = String(p.deepseek.apiKey||'').trim();
+    if (!cur || OLD_PUBLIC_AI_KEYS.includes(cur)) { p.deepseek.apiKey = PUBLIC_AI_KEY; State.saveSettings(); }
   }catch(e){}
 })();
 
