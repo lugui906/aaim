@@ -1617,11 +1617,17 @@ const State = {
     return s;
   }
 };
-/* 旧访客本地若存过空 Key，自动补上内置 Key */
-(function fillPublicKey() {
+/* 旧访客本地若存过空 Key 或旧的内置演示 Key，自动替换为当前内置 Key */
+const OLD_PUBLIC_AI_KEYS = ['sk-b8fdd368a8744925a5e9be1f28554fef'];
+(function syncPublicKey() {
   try {
     const p = State.settings && State.settings.providers;
-    if (p && p.deepseek && !String(p.deepseek.apiKey || '').trim()) p.deepseek.apiKey = PUBLIC_AI_KEY;
+    if (!p || !p.deepseek) return;
+    const cur = String(p.deepseek.apiKey || '').trim();
+    if (!cur || OLD_PUBLIC_AI_KEYS.includes(cur)) {
+      p.deepseek.apiKey = PUBLIC_AI_KEY;
+      State.saveSettings();
+    }
   } catch (e) { }
 })();
 
