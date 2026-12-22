@@ -1530,15 +1530,12 @@ const PROVIDERS = {
   }
 };
 
-/* 网页版内置明文 Key（公开在前端，仅用于 lugui906.github.io/aaim-chat 演示；建议设置额度上限） */
-const PUBLIC_AI_KEY = 'sk-4dc8f2af23024d9ab37ce4bdbf7f10e8';
-
 const DEFAULT_SETTINGS = {
   provider: 'deepseek',
   providers: {
     mock: { baseUrl: '', apiKey: '', model: 'demo-agent' },
     openai: { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini' },
-    deepseek: { baseUrl: 'https://api.deepseek.com/v1', apiKey: PUBLIC_AI_KEY, model: 'deepseek-flash' },
+    deepseek: { baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-flash' },
     ark: { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', apiKey: '', model: 'doubao-1-5-pro-32k-250115' },
     qwen: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKey: '', model: 'qwen-plus' },
     anthropic: { baseUrl: 'https://api.anthropic.com/v1', apiKey: '', model: 'claude-sonnet-4-5' },
@@ -1617,19 +1614,6 @@ const State = {
     return s;
   }
 };
-/* 旧访客本地若存过空 Key 或旧的内置演示 Key，自动替换为当前内置 Key */
-const OLD_PUBLIC_AI_KEYS = ['sk-b8fdd368a8744925a5e9be1f28554fef'];
-(function syncPublicKey() {
-  try {
-    const p = State.settings && State.settings.providers;
-    if (!p || !p.deepseek) return;
-    const cur = String(p.deepseek.apiKey || '').trim();
-    if (!cur || OLD_PUBLIC_AI_KEYS.includes(cur)) {
-      p.deepseek.apiKey = PUBLIC_AI_KEY;
-      State.saveSettings();
-    }
-  } catch (e) { }
-})();
 
 
 function newSession(title = '新会话') {
