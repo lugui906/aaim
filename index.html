@@ -8653,5 +8653,6 @@ Object.assign(window,{App,Agent,Tools,UI,State,MD,KB,Charts,ChartTheme,Mermaid,D
 /* ===== boot ===== */
 document.addEventListener("DOMContentLoaded", () => { try { App.boot(); } catch (e) { console.error(e); document.body.insertAdjacentHTML("beforeend", `<pre style="position:fixed;bottom:0;left:0;right:0;background:#300;color:#fbb;padding:8px;z-index:999;font-size:12px">启动失败: ${e.message}\n${e.stack||""}</pre>`); } });
 </script>
+<div class="aaim-oss-badge" style="position:fixed;right:12px;bottom:10px;z-index:2147483000;font:12px/1.4 system-ui,-apple-system,sans-serif;opacity:.78"><span style="display:inline-block;color:#fff;background:rgba(15,23,42,.66);padding:5px 11px;border-radius:999px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)">开源地址：<a href="https://github.com/lugui906/aaim-desktop" target="_blank" rel="noopener" style="color:#cfe3ff;text-decoration:none">github.com/lugui906/aaim-desktop</a> · <a href="https://github.com/lugui906/aaim-android" target="_blank" rel="noopener" style="color:#cfe3ff;text-decoration:none">github.com/lugui906/aaim-android</a></span></div>
 </body>
 </html>
